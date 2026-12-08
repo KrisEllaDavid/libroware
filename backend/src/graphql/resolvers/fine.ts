@@ -1,11 +1,10 @@
 import type { Fine } from "@prisma/client";
-import { config } from "../../config.js";
 import type { DbTx } from "../../db.js";
+import { getInstitution } from "../../services/institution.js";
 import {
   type Ctx,
   type Page,
   page,
-  requireAdmin,
   requireSelfOrStaff,
   requireStaff,
   requireUser,
@@ -14,12 +13,6 @@ import {
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-// Held in memory for now, so a restart resets it to FINE_RATE_PER_DAY.
-// It moves into the institution's settings with the setup wizard (Phase 2).
-let fineRatePerDay = config.fineRatePerDay;
-
-export const getFineRatePerDay = (): number => fineRatePerDay;
-
 /** Whole days late, rounded up; 0 when returned on time. */
 export function daysOverdue(dueDate: Date, returnedAt: Date): number {
   const late = returnedAt.getTime() - dueDate.getTime();
@@ -27,7 +20,8 @@ export function daysOverdue(dueDate: Date, returnedAt: Date): number {
 }
 
 /**
- * Records (or updates) the fine for a late return.
+ * Records (or updates) the fine for a late return, if the institution
+ * charges fines at all (Settings → Library rules), at its current daily rate.
  *
  * Decided from the dates alone. It used to check the loan's status too, but it
  * was called after the loan had already been marked RETURNED, so it never
@@ -41,7 +35,9 @@ export async function recordLateFine(
   const days = daysOverdue(borrow.dueDate, returnedAt);
   if (days === 0) return null;
 
-  const dailyRate = fineRatePerDay;
+  const { finesEnabled, fineRatePerDay: dailyRate } = await getInstitution(prisma);
+  if (!finesEnabled) return null;
+
   const amount = days * dailyRate;
   return prisma.fine.upsert({
     where: { borrowId: borrow.id },
@@ -78,11 +74,6 @@ export const fineResolvers = {
         include: { borrow: { include: { book: true, user: true } } },
       });
     },
-
-    fineRatePerDay: (_: unknown, __: unknown, ctx: Ctx) => {
-      requireStaff(ctx);
-      return fineRatePerDay;
-    },
   },
 
   Mutation: {
@@ -106,13 +97,6 @@ export const fineResolvers = {
         data: { paidAt: new Date() },
         include: { borrow: true },
       });
-    },
-
-    setFineRate: (_: unknown, { ratePerDay }: { ratePerDay: number }, ctx: Ctx) => {
-      requireAdmin(ctx, "Only admins can change the fine rate");
-      if (!Number.isFinite(ratePerDay) || ratePerDay < 0) throw userError("Fine rate must be non-negative");
-      fineRatePerDay = ratePerDay;
-      return true;
     },
   },
 

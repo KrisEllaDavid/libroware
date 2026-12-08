@@ -17,6 +17,7 @@ import AboutPage from "./components/AboutPage";
 import ElectronSettings from "./components/ElectronSettings";
 import OfflineBanner from "./components/common/OfflineBanner";
 import { NetworkProvider } from "./context/NetworkContext";
+import { InstitutionProvider } from "./context/InstitutionContext";
 import NotificationsPage from "./components/NotificationsPage";
 
 // Electron: listen for navigate events from main process (e.g. open Settings)
@@ -106,12 +107,14 @@ const App: React.FC = () => {
       <AuthProvider>
         <ToastProvider>
           <NetworkProvider>
-            {/* `min-h-dvh` rather than `min-h-screen`: on mobile Safari the
-                `vh` unit ignores the collapsing address bar, which left a
-                strip of body background below the fold on every page. */}
-            <div className="min-h-dvh bg-gray-50 transition-colors duration-200 dark:bg-gray-950">
-              <AppContent />
-            </div>
+            <InstitutionProvider>
+              {/* `min-h-dvh` rather than `min-h-screen`: on mobile Safari the
+                  `vh` unit ignores the collapsing address bar, which left a
+                  strip of body background below the fold on every page. */}
+              <div className="min-h-dvh bg-gray-50 transition-colors duration-200 dark:bg-gray-950">
+                <AppContent />
+              </div>
+            </InstitutionProvider>
           </NetworkProvider>
         </ToastProvider>
       </AuthProvider>

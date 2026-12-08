@@ -4,10 +4,12 @@ import { Navigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { LOGIN } from '../graphql/mutations';
 import { useAuth } from '../context/AuthContext';
+import { useInstitution } from '../context/InstitutionContext';
 import { Alert, Button, Icon, Input, LibraryScene } from './ui';
 
 const LoginPage: React.FC = () => {
   const { t, i18n } = useTranslation();
+  const { finesEnabled } = useInstitution();
   const [redirectTo, setRedirectTo] = useState<string | null>(null);
   const { login } = useAuth();
   const [email, setEmail] = useState('');
@@ -179,7 +181,9 @@ const LoginPage: React.FC = () => {
             )}
           </p>
           <p className="mt-3 text-sm text-emerald-100/80">
-            {t('auth.taglineSub', 'Catalogue · Borrowing · Reservations · Fines')}
+            {finesEnabled
+              ? t('auth.taglineSub', 'Catalogue · Borrowing · Reservations · Fines')
+              : t('auth.taglineSubNoFines', 'Catalogue · Borrowing · Reservations')}
           </p>
         </div>
       </aside>

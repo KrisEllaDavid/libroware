@@ -122,6 +122,48 @@ type Fine {
   updatedAt: DateTime!
 }
 
+enum InstitutionType {
+  UNIVERSITY
+  SCHOOL
+  INSTITUTE
+  OTHER
+}
+
+"""
+The institution this install belongs to: its identity, branding and library
+rules. Readable without signing in, so the sign-in page can show the name and
+colours.
+"""
+type Institution {
+  "False until the setup wizard has been completed."
+  configured: Boolean!
+  name: String!
+  shortName: String
+  type: InstitutionType!
+  address: String
+  email: String
+  phone: String
+  website: String
+  logoUrl: String
+  primaryColor: String!
+  accentColor: String!
+  defaultLanguage: String!
+  "When false, no fines are recorded and the app hides everything about them."
+  finesEnabled: Boolean!
+  fineRatePerDay: Float!
+  "ISO 4217 code, e.g. XAF."
+  currency: String!
+  "How long a reserved copy is held for pickup once it becomes available."
+  reservationHoldHours: Int!
+}
+
+input LibraryRulesInput {
+  finesEnabled: Boolean
+  fineRatePerDay: Float
+  currency: String
+  reservationHoldHours: Int
+}
+
 type Reservation {
   id: ID!
   user: User!
@@ -333,11 +375,13 @@ type Query {
   notifications(skip: Int, take: Int, unreadOnly: Boolean): [Notification!]!
   unreadNotificationsCount: Int!
 
+  # Institution settings (public)
+  institution: Institution!
+
   # Fine queries
   fine(borrowId: ID!): Fine
   userFines(userId: ID!, skip: Int, take: Int): [Fine!]!
   allFines(skip: Int, take: Int, waived: Boolean): [Fine!]!
-  fineRatePerDay: Float!
 
   # Reservation queries
   reservation(id: ID!): Reservation
@@ -396,10 +440,12 @@ type Mutation {
   restoreBook(id: ID!): Book!
   hardDeleteBook(id: ID!): Book!
 
+  # Institution settings (admin only)
+  updateLibraryRules(input: LibraryRulesInput!): Institution!
+
   # Fine mutations
   waiveFine(borrowId: ID!): Fine!
   markFinePaid(borrowId: ID!): Fine!
-  setFineRate(ratePerDay: Float!): Boolean!
 
   # Reservation mutations
   createReservation(bookId: ID!): Reservation!

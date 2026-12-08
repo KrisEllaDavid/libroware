@@ -10,6 +10,8 @@ import AuditLogViewer from "./admin/AuditLogViewer";
 import AnalyticsDashboard from "./dashboard/AnalyticsDashboard";
 import PendingRequests from "./admin/PendingRequests";
 import BorrowHistory from "./admin/BorrowHistory";
+import LibrarySettings from "./admin/LibrarySettings";
+import { useInstitution } from "../context/InstitutionContext";
 import { useLocation, Navigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ErrorState, TabItem, Tabs } from "./ui";
@@ -48,6 +50,7 @@ class TabBoundary extends React.Component<
 
 const AdminPanel: React.FC = () => {
   const { isAdmin, isLibrarian } = useAuth();
+  const { finesEnabled } = useInstitution();
   const location = useLocation();
   const { t } = useTranslation();
 
@@ -65,16 +68,18 @@ const AdminPanel: React.FC = () => {
       { id: "categories", label: t("admin.tabs.categories"), icon: "tag" },
       { id: "pending", label: t("admin.tabs.pending"), icon: "inbox" },
       { id: "history", label: t("admin.tabs.history"), icon: "history" },
-      { id: "fines", label: t("admin.tabs.fines"), icon: "coins" },
     ];
+    // Institutions that don't charge fines never see them.
+    if (finesEnabled) base.push({ id: "fines", label: t("admin.tabs.fines"), icon: "coins" });
     if (isAdmin()) {
       base.push(
+        { id: "settings", label: t("admin.tabs.settings", "Settings"), icon: "settings" },
         { id: "deleted", label: t("admin.tabs.deleted", "Recycle bin"), icon: "trash" },
         { id: "audit", label: t("admin.tabs.audit", "Audit log"), icon: "shield" }
       );
     }
     return base;
-  }, [t, isAdmin]);
+  }, [t, isAdmin, finesEnabled]);
 
   const getTabFromQueryParams = () => {
     const params = new URLSearchParams(location.search);
@@ -108,6 +113,13 @@ const AdminPanel: React.FC = () => {
     }
   }, [location.search]);
 
+  // Fines can be switched off while their tab is open: leave a tab that no
+  // longer exists.
+  const tabIds = tabs.map((tab) => tab.id).join(",");
+  useEffect(() => {
+    if (!tabs.some((tab) => tab.id === activeTab)) setActiveTab("home");
+  }, [tabIds, activeTab]);
+
   const renderTabContent = () => {
     switch (activeTab) {
       case "home":       return <AnalyticsDashboard />;
@@ -118,6 +130,7 @@ const AdminPanel: React.FC = () => {
       case "pending":    return <PendingRequests />;
       case "history":    return <BorrowHistory />;
       case "fines":      return <FinesManagement />;
+      case "settings":   return <LibrarySettings />;
       case "deleted":    return <DeletedRecords />;
       case "audit":      return <AuditLogViewer />;
       default:           return null;

@@ -3,6 +3,7 @@ import { useQuery } from '@apollo/client';
 import { useTranslation } from 'react-i18next';
 import { GET_AUDIT_LOGS } from '../../graphql/queries';
 import { fmtDateTime } from '../../utils/date';
+import { useInstitution } from '../../context/InstitutionContext';
 import Pagination from '../common/Pagination';
 import {
   Button,
@@ -35,11 +36,13 @@ const ACTION_TONE: Record<string, TagTone> = {
   DELETE: 'danger',
 };
 
-const MODELS = ['', 'User', 'Book', 'Borrow', 'Author', 'Category', 'Fine', 'Reservation', 'Review'];
+const MODELS = ['', 'User', 'Book', 'Borrow', 'Author', 'Category', 'Fine', 'Reservation', 'Review', 'Institution'];
 const ACTIONS = ['', 'CREATE', 'UPDATE', 'DELETE'];
 
 const AuditLogViewer: React.FC = () => {
   const { t } = useTranslation();
+  const { finesEnabled } = useInstitution();
+  const models = finesEnabled ? MODELS : MODELS.filter((m) => m !== 'Fine');
   const [page, setPage]       = useState(0);
   const [model, setModel]     = useState('');
   const [action, setAction]   = useState('');
@@ -86,7 +89,7 @@ const AuditLogViewer: React.FC = () => {
               value={model}
               onChange={(e) => { setModel(e.target.value); setPage(0); }}
             >
-              {MODELS.map((m) => (
+              {models.map((m) => (
                 <option key={m} value={m}>{m || t('auditLog.allModels')}</option>
               ))}
             </Select>

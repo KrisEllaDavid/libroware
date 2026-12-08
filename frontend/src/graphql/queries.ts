@@ -80,10 +80,20 @@ export const GET_ALL_FINES = gql`
   }
 `;
 
-export const GET_FINE_RATE = gql`
-  query GetFineRatePerDay {
-    fineRatePerDay
+// Institution settings (public: the sign-in page needs the name and colours)
+export const INSTITUTION_FIELDS = gql`
+  fragment InstitutionFields on Institution {
+    configured name shortName type address email phone website logoUrl
+    primaryColor accentColor defaultLanguage
+    finesEnabled fineRatePerDay currency reservationHoldHours
   }
+`;
+
+export const GET_INSTITUTION = gql`
+  query GetInstitution {
+    institution { ...InstitutionFields }
+  }
+  ${INSTITUTION_FIELDS}
 `;
 
 // Reservation Queries

@@ -23,6 +23,7 @@ import {
   cn,
 } from '../ui';
 import { useChartTheme, AMBER, BLUE, BRAND, PURPLE, RED } from './chartTheme';
+import { useInstitution } from '../../context/InstitutionContext';
 
 /**
  * Library analytics.
@@ -63,6 +64,7 @@ const ChartCard: React.FC<{
 
 const AnalyticsDashboard: React.FC = () => {
   const { t } = useTranslation();
+  const { finesEnabled, formatMoney } = useInstitution();
   const chart = useChartTheme();
 
   const { data: statsData, loading: statsLoading } = useQuery(GET_DASHBOARD_STATS, { fetchPolicy: 'network-only' });
@@ -97,10 +99,15 @@ const AnalyticsDashboard: React.FC = () => {
       {/* ── KPIs ── */}
       {statsLoading ? (
         <div className="space-y-4">
-          <StatSkeleton count={6} />
+          <StatSkeleton count={finesEnabled ? 6 : 5} />
         </div>
       ) : s ? (
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
+        <div
+          className={cn(
+            'grid grid-cols-2 gap-4 lg:grid-cols-3',
+            finesEnabled ? 'xl:grid-cols-6' : 'xl:grid-cols-5'
+          )}
+        >
           <StatCard
             icon="books"
             tone="brand"
@@ -137,13 +144,15 @@ const AnalyticsDashboard: React.FC = () => {
             value={fmt(s.totalReservations)}
             sub={t('dashboard.pending')}
           />
-          <StatCard
-            icon="coins"
-            tone={s.outstandingFines > 0 ? 'danger' : 'brand'}
-            label={t('dashboard.outstanding')}
-            value={`${fmt(s.outstandingFines)} F`}
-            sub={`${fmt(s.collectedFines)} ${t('dashboard.collected')}`}
-          />
+          {finesEnabled && (
+            <StatCard
+              icon="coins"
+              tone={s.outstandingFines > 0 ? 'danger' : 'brand'}
+              label={t('dashboard.outstanding')}
+              value={formatMoney(s.outstandingFines)}
+              sub={`${formatMoney(s.collectedFines)} ${t('dashboard.collected')}`}
+            />
+          )}
         </div>
       ) : null}
 
@@ -254,7 +263,7 @@ const AnalyticsDashboard: React.FC = () => {
       </div>
 
       {/* ── Breakdowns ── */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 xl:grid-cols-3">
+      <div className={cn('grid grid-cols-1 gap-5 lg:grid-cols-2', finesEnabled && 'xl:grid-cols-3')}>
         <ChartCard
           title={t('dashboard.byCategory')}
           loading={catLoading}
@@ -320,6 +329,7 @@ const AnalyticsDashboard: React.FC = () => {
           </CardBody>
         </Card>
 
+        {finesEnabled && (
         <Card className="flex flex-col lg:col-span-2 xl:col-span-1">
           <CardHeader title={t('dashboard.fineSummary')} bare className="pb-0" />
           <CardBody className="flex-1 pt-3">
@@ -327,9 +337,9 @@ const AnalyticsDashboard: React.FC = () => {
               <Skeleton className="h-[200px] w-full" />
             ) : s ? (
               <div className="space-y-3">
-                <FineRow label={t('dashboard.outstanding')} value={s.outstandingFines} color={RED} />
-                <FineRow label={t('dashboard.collected')}   value={s.collectedFines}   color={BRAND} />
-                <FineRow label={t('dashboard.waived')}      value={s.waivedFines}      color={AMBER} />
+                <FineRow label={t('dashboard.outstanding')} value={formatMoney(s.outstandingFines)} color={RED} />
+                <FineRow label={t('dashboard.collected')}   value={formatMoney(s.collectedFines)}   color={BRAND} />
+                <FineRow label={t('dashboard.waived')}      value={formatMoney(s.waivedFines)}      color={AMBER} />
 
                 <div className="flex items-baseline justify-between border-t border-gray-100 pt-4 dark:border-gray-800">
                   <span className="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
@@ -339,13 +349,14 @@ const AnalyticsDashboard: React.FC = () => {
                     data-numeric
                     className="font-display text-lg font-semibold text-gray-900 dark:text-white"
                   >
-                    {fmt(s.outstandingFines + s.collectedFines + s.waivedFines)} FCFA
+                    {formatMoney(s.outstandingFines + s.collectedFines + s.waivedFines)}
                   </span>
                 </div>
               </div>
             ) : null}
           </CardBody>
         </Card>
+        )}
       </div>
     </div>
   );
@@ -401,7 +412,7 @@ const Row: React.FC<{ label: string; value: string; accent?: string }> = ({
   </div>
 );
 
-const FineRow: React.FC<{ label: string; value: number; color: string }> = ({
+const FineRow: React.FC<{ label: string; value: string; color: string }> = ({
   label,
   value,
   color,
@@ -416,7 +427,7 @@ const FineRow: React.FC<{ label: string; value: number; color: string }> = ({
       {label}
     </span>
     <span data-numeric className="text-sm font-semibold" style={{ color }}>
-      {value.toLocaleString()} F
+      {value}
     </span>
   </div>
 );

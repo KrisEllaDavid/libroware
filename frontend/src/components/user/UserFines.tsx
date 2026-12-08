@@ -3,6 +3,7 @@ import { useQuery } from '@apollo/client';
 import { useTranslation } from 'react-i18next';
 import { GET_USER_FINES } from '../../graphql/queries';
 import { fmtShort } from '../../utils/date';
+import { useInstitution } from '../../context/InstitutionContext';
 import {
   Card,
   CardHeader,
@@ -43,6 +44,7 @@ interface UserFinesProps {
 
 const UserFines: React.FC<UserFinesProps> = ({ userId }) => {
   const { t } = useTranslation();
+  const { formatMoney } = useInstitution();
 
   const { data, loading, error, refetch } = useQuery(GET_USER_FINES, {
     variables: { userId, take: 100 },
@@ -89,8 +91,7 @@ const UserFines: React.FC<UserFinesProps> = ({ userId }) => {
               : 'text-emerald-700 dark:text-emerald-400'
           }`}
         >
-          {outstanding.toLocaleString()}
-          <span className="ml-1.5 text-base font-medium text-gray-400">FCFA</span>
+          {formatMoney(outstanding)}
         </p>
         {hasUnpaid && (
           <p className="mt-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
@@ -168,8 +169,7 @@ const UserFines: React.FC<UserFinesProps> = ({ userId }) => {
                           data-numeric
                           className="whitespace-nowrap font-semibold text-gray-900 dark:text-white"
                         >
-                          {fine.amount.toLocaleString()}
-                          <span className="ml-1 text-xs font-normal text-gray-400">FCFA</span>
+                          {formatMoney(fine.amount)}
                         </span>
                       </TD>
 

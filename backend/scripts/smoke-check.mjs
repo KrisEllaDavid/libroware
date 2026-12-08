@@ -5,6 +5,7 @@
  *   API_URL defaults to http://localhost:4000/graphql
  *
  * Creates two member accounts and one book, exercises them, then deletes them.
+ * It switches fines off and on to test both, then puts the library rules back.
  * It also needs DATABASE_URL (read from .env) to backdate one loan, which is
  * the only way to test a late return without waiting for a real due date.
  * Development and staging databases only.
@@ -59,7 +60,7 @@ async function login(email, password) {
 }
 
 const stamp = Date.now();
-const created = { users: [], books: [] };
+const created = { users: [], books: [], restoreRules: null };
 
 async function main() {
   const health = await fetch(API_URL.replace(/\/graphql$/, "/health")).then((r) => r.json());
@@ -139,7 +140,21 @@ async function main() {
   );
   check("...and works with it", !!withCurrent.data, message(withCurrent));
 
-  // ── Loans: access rules, late fine, reservations ─────────────────────────
+  // ── Library rules: public to read, admin-only to change ──────────────────
+  const rulesQuery = `{ institution { configured name finesEnabled fineRatePerDay currency } }`;
+  const publicRules = await gql(rulesQuery);
+  check("the institution's settings are readable signed out", typeof publicRules.data?.institution?.finesEnabled === "boolean", JSON.stringify(publicRules));
+  const original = publicRules.data.institution;
+  const setRules = (input, token = admin.token) =>
+    gql(`mutation U($i: LibraryRulesInput!) { updateLibraryRules(input: $i) { finesEnabled fineRatePerDay } }`, { i: input }, token);
+  created.restoreRules = () => setRules({ finesEnabled: original.finesEnabled, fineRatePerDay: original.fineRatePerDay });
+
+  const memberRules = await setRules({ finesEnabled: true }, s1.token);
+  check("a member cannot change the library rules", code(memberRules) === "FORBIDDEN", JSON.stringify(memberRules));
+  const badRate = await setRules({ fineRatePerDay: -5 });
+  check("a negative daily fine is refused", code(badRate) === "BAD_USER_INPUT", JSON.stringify(badRate));
+
+  // ── Loans: access rules, late fines, reservations ────────────────────────
   const due = new Date(Date.now() + 7 * 86_400_000).toISOString();
   const loan = await gql(
     `mutation L($i: BorrowCreateInput!) { createBorrow(input: $i) { id status } }`,
@@ -161,23 +176,50 @@ async function main() {
   const reserve = await gql(`mutation R($b: ID!) { createReservation(bookId: $b) { id } }`, { b: bookId }, s2.token);
   check("a member can reserve a book with no copy left", !!reserve.data, message(reserve));
 
-  // Pretend the loan was due 3 days ago, then return it.
-  await prisma.borrow.update({
-    where: { id: loanId },
-    data: { dueDate: new Date(Date.now() - 3 * 86_400_000 + 60_000) },
-  });
+  // Pretend the loan was due 3 days ago, then return it with fines switched off.
+  const backdate = (id) =>
+    prisma.borrow.update({ where: { id }, data: { dueDate: new Date(Date.now() - 3 * 86_400_000 + 60_000) } });
+  await setRules({ finesEnabled: false });
+  await backdate(loanId);
   const ret = await gql(`mutation R($id: ID!) { returnBook(id: $id) { status } }`, { id: loanId }, s1.token);
   check("the borrower can return the book", ret.data?.returnBook.status === "RETURNED", message(ret));
 
-  const fine = await gql(`query F($b: ID!) { fine(borrowId: $b) { daysOverdue amount dailyRate } }`, { b: loanId }, s1.token);
-  const f = fine.data?.fine;
-  check("a late return records a fine", f && f.daysOverdue === 3 && f.amount === 3 * f.dailyRate, JSON.stringify(fine));
-
-  const otherFine = await gql(`query F($b: ID!) { fine(borrowId: $b) { amount } }`, { b: loanId }, s2.token);
-  check("a member cannot read another member's fine", code(otherFine) === "FORBIDDEN", JSON.stringify(otherFine));
+  const noFine = await prisma.fine.findUnique({ where: { borrowId: loanId } });
+  check("with fines off, a late return records no fine", noFine === null, JSON.stringify(noFine));
 
   const resv = await prisma.reservation.findFirst({ where: { bookId, userId: m2.id } });
   check("the returned copy goes to the first reservation", resv?.status === "FULFILLED", resv?.status);
+
+  // The same late return with fines on, at a known rate.
+  await setRules({ finesEnabled: true, fineRatePerDay: 250 });
+  const loan2 = await gql(
+    `mutation L($i: BorrowCreateInput!) { createBorrow(input: $i) { id } }`,
+    { i: { userId: m1.id, bookId, dueDate: due } },
+    admin.token,
+  );
+  const loan2Id = loan2.data?.createBorrow.id;
+  await backdate(loan2Id);
+  await gql(`mutation R($id: ID!) { returnBook(id: $id) { status } }`, { id: loan2Id }, s1.token);
+
+  const fine = await gql(`query F($b: ID!) { fine(borrowId: $b) { daysOverdue amount dailyRate } }`, { b: loan2Id }, s1.token);
+  const f = fine.data?.fine;
+  check("with fines on, a late return records a fine at the set rate", f?.daysOverdue === 3 && f.dailyRate === 250 && f.amount === 750, JSON.stringify(fine));
+
+  const otherFine = await gql(`query F($b: ID!) { fine(borrowId: $b) { amount } }`, { b: loan2Id }, s2.token);
+  check("a member cannot read another member's fine", code(otherFine) === "FORBIDDEN", JSON.stringify(otherFine));
+
+  // Switching fines off again hides the fine notice and the amount owed.
+  const owedQuery = `query M($id: ID!) { user(id: $id) { outstandingFines } notifications { type } }`;
+  const owedOn = await gql(owedQuery, { id: m1.id }, s1.token);
+  await setRules({ finesEnabled: false });
+  const owedOff = await gql(owedQuery, { id: m1.id }, s1.token);
+  const hasFineNotice = (r) => !!r.data?.notifications.some((n) => n.type === "FINE_ISSUED");
+  check(
+    "with fines off, members see no amount owed and no fine notice",
+    owedOn.data?.user.outstandingFines === 750 && hasFineNotice(owedOn) &&
+      owedOff.data?.user.outstandingFines === 0 && !hasFineNotice(owedOff),
+    JSON.stringify({ owedOn, owedOff }),
+  );
 
   // ── Reviews: public, but not their authors' email addresses ──────────────
   await gql(
@@ -223,6 +265,8 @@ async function main() {
 }
 
 async function cleanup() {
+  // Through the API, which caches the settings.
+  if (created.restoreRules) await created.restoreRules();
   // Direct deletes: the checks above are what is being tested, not deletion.
   for (const id of created.users) {
     await prisma.notification.deleteMany({ where: { userId: id } });

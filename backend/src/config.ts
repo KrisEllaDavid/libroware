@@ -33,8 +33,6 @@ export interface Config {
   allowedOrigins: string[];
   /** Where uploaded files live. A bind-mounted host folder in the appliance. */
   storageRoot: string;
-  /** Starting fine rate per overdue day, until it is changed in the app. */
-  fineRatePerDay: number;
   notificationCron: string;
   /** Null disables email entirely, which is normal on an isolated LAN. */
   smtp: SmtpConfig | null;
@@ -101,7 +99,6 @@ function load(): Config {
       .map((o) => o.trim())
       .filter(Boolean),
     storageRoot: process.env.STORAGE_ROOT || "./data",
-    fineRatePerDay: readInt("FINE_RATE_PER_DAY", 100),
     notificationCron: process.env.NOTIFICATION_CRON || "0 8 * * *",
     smtp: readSmtp(),
   };

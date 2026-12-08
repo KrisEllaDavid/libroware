@@ -131,7 +131,8 @@ Wizard steps:
 1. **Identity.** Full name, short name, type (university, school, institute), address, contact,
    **logo**, primary and accent colours (with a contrast check), default language (fr/en).
 2. **Library rules.** Loan period, maximum loans and renewals per **patron category**
-   (student, staff, teacher), reservation hold days, fine rate and currency (XAF default).
+   (student, staff, teacher), reservation hold time, and **whether to charge late fines at all**;
+   if so, the daily rate and currency (XAF default).
 3. **Academic structure** (can be skipped). Faculties, departments, programmes and levels,
    used by student import and reports.
 4. **Administrator account.**
@@ -143,6 +144,21 @@ colours; PWA icons (192, 512, maskable, apple-touch, favicon) generated from the
 page title, login and splash screens, emails, QR labels, printed credential slips, PDF watermark.
 Everything stays editable later in **Settings → Institution**. The hardcoded
 "Congo-Cameroon Interstate University" text is removed.
+
+**Fines are optional.** Many institutions don't charge them. With fines off (the default for a
+new install), late returns record no fine, and the app shows nothing about them: no Fines tabs,
+totals, badges, fine notices or "late fee" wording in emails. Fines already recorded are kept and
+reappear if fines are switched back on. An existing install that has fines keeps them on.
+
+Progress:
+
+- [x] `Institution` settings row (one per install) with a public `institution` query; library
+      rules (`finesEnabled`, daily rate, currency, reservation hold hours) editable by admins in
+      **Admin → Settings** through `updateLibraryRules`, and audited. Replaces the in-memory fine
+      rate and `FINE_RATE_PER_DAY`.
+- [ ] Setup wizard and setup code.
+- [ ] Identity and branding (logo, colours, icons, manifest).
+- [ ] Patron categories and loan rules.
 
 ## 6. Phase 3 & 4: Storage, e-books and imports
 

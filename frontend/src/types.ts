@@ -40,6 +40,29 @@ export interface User {
   outstandingFines?: number;
 }
 
+export type InstitutionType = 'UNIVERSITY' | 'SCHOOL' | 'INSTITUTE' | 'OTHER';
+
+/** The institution this install belongs to: identity, branding, library rules. */
+export interface Institution {
+  configured: boolean;
+  name: string;
+  shortName: string | null;
+  type: InstitutionType;
+  address: string | null;
+  email: string | null;
+  phone: string | null;
+  website: string | null;
+  logoUrl: string | null;
+  primaryColor: string;
+  accentColor: string;
+  defaultLanguage: string;
+  finesEnabled: boolean;
+  fineRatePerDay: number;
+  /** ISO 4217 code, e.g. XAF. */
+  currency: string;
+  reservationHoldHours: number;
+}
+
 export type NotificationType =
   | 'BORROW_REQUEST'
   | 'BORROW_APPROVED'

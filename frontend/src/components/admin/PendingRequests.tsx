@@ -5,6 +5,7 @@ import Modal from "../Modal";
 import { SEARCH_MEMBERS, GET_BOOKS } from "../../graphql/queries";
 import { CREATE_BORROW, APPROVE_BORROW, REJECT_BORROW } from "../../graphql/mutations";
 import { useToast } from "../../context/ToastContext";
+import { useInstitution } from "../../context/InstitutionContext";
 import { fmtDate, isPast, daysPast } from "../../utils/date";
 import {
   BookCover,
@@ -283,6 +284,8 @@ const PendingRequests: React.FC = () => {
   const [borrows, setBorrows] = useState<ActiveBorrow[]>([]);
   const [useFallbackQuery, setUseFallbackQuery] = useState(false);
   const { addToast } = useToast();
+  const { finesEnabled, formatMoney } = useInstitution();
+  const owed = finesEnabled ? selectedMember?.outstandingFines ?? 0 : 0;
 
   // Primary: only BORROWED status
   const {
@@ -681,16 +684,16 @@ const PendingRequests: React.FC = () => {
                   <p className="break-all text-xs text-gray-500 dark:text-gray-400">
                     {selectedMember.email}
                   </p>
-                  {(selectedMember.overdueBorrowCount > 0 || selectedMember.outstandingFines > 0) && (
+                  {(selectedMember.overdueBorrowCount > 0 || owed > 0) && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                       {selectedMember.overdueBorrowCount > 0 && (
                         <Tag tone="danger" size="sm" icon="clock">
                           {selectedMember.overdueBorrowCount} overdue
                         </Tag>
                       )}
-                      {selectedMember.outstandingFines > 0 && (
+                      {owed > 0 && (
                         <Tag tone="warning" size="sm" icon="coins">
-                          {selectedMember.outstandingFines.toLocaleString()} FCFA owed
+                          {formatMoney(owed)} owed
                         </Tag>
                       )}
                     </div>

@@ -1,4 +1,5 @@
 import { gql } from '@apollo/client';
+import { INSTITUTION_FIELDS } from './queries';
 
 // User Mutations
 export const CREATE_USER = gql`
@@ -260,10 +261,12 @@ export const MARK_FINE_PAID = gql`
   }
 `;
 
-export const SET_FINE_RATE = gql`
-  mutation SetFineRate($ratePerDay: Float!) {
-    setFineRate(ratePerDay: $ratePerDay)
+// Institution settings (admin only)
+export const UPDATE_LIBRARY_RULES = gql`
+  mutation UpdateLibraryRules($input: LibraryRulesInput!) {
+    updateLibraryRules(input: $input) { ...InstitutionFields }
   }
+  ${INSTITUTION_FIELDS}
 `;
 
 // Reservation Mutations

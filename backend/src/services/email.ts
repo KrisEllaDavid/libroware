@@ -9,6 +9,7 @@ import nodemailer, { type Transporter } from "nodemailer";
 import type { Prisma } from "@prisma/client";
 import { config } from "../config.js";
 import type { Db } from "../db.js";
+import { getInstitution } from "./institution.js";
 
 const transporter: Transporter | null = config.smtp
   ? nodemailer.createTransport({
@@ -83,6 +84,10 @@ function reminder(borrow: BorrowWithDetails, subject: string, sentence: string):
 export async function notifyDueDates(prisma: Db): Promise<void> {
   if (!transporter) return;
 
+  // Only mention fees to institutions that charge them.
+  const { finesEnabled } = await getInstitution(prisma);
+  const avoidFees = finesEnabled ? " to avoid late fees" : "";
+
   const dueSoon = await prisma.borrow.findMany({
     where: { status: "BORROWED", dueDate: dayRange(3) },
     include: borrowInclude,
@@ -92,7 +97,7 @@ export async function notifyDueDates(prisma: Db): Promise<void> {
       reminder(
         b,
         `Reminder: "${b.book.title}" is due in 3 days`,
-        `is due back on ${fmtDate(b.dueDate)} (in 3 days). Please return it on time to avoid late fees.`,
+        `is due back on ${fmtDate(b.dueDate)} (in 3 days). Please return it on time${avoidFees}.`,
       ),
     );
   }
@@ -106,7 +111,7 @@ export async function notifyDueDates(prisma: Db): Promise<void> {
       reminder(
         b,
         `Reminder: "${b.book.title}" is due today`,
-        `is due back today (${fmtDate(b.dueDate)}). Please return it today to avoid late fees.`,
+        `is due back today (${fmtDate(b.dueDate)}). Please return it today${avoidFees}.`,
       ),
     );
   }
@@ -123,7 +128,7 @@ export async function notifyDueDates(prisma: Db): Promise<void> {
       reminder(
         b,
         `Overdue notice: "${b.book.title}" (${days}d late)`,
-        `was due on ${fmtDate(b.dueDate)} and is now ${days} day(s) overdue. Please return it as soon as possible — daily late fees are accruing.`,
+        `was due on ${fmtDate(b.dueDate)} and is now ${days} day(s) overdue. Please return it as soon as possible${finesEnabled ? " — daily late fees are accruing" : ""}.`,
       ),
     );
   }

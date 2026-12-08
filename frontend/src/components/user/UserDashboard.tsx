@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useQuery } from "@apollo/client";
 import { gql } from "@apollo/client";
 import { useAuth } from "../../context/AuthContext";
+import { useInstitution } from "../../context/InstitutionContext";
 import { useTranslation } from "react-i18next";
 import UserActivity from "./UserActivity";
 import UserBorrows from "./UserBorrows";
@@ -72,7 +73,13 @@ enum Tab {
 const UserDashboard: React.FC = () => {
   const { user } = useAuth();
   const { t }    = useTranslation();
+  const { finesEnabled, formatMoney } = useInstitution();
   const [activeTab, setActiveTab] = useState<Tab>(Tab.DASHBOARD);
+
+  // Fines can be switched off while their tab is open.
+  useEffect(() => {
+    if (!finesEnabled && activeTab === Tab.MY_FINES) setActiveTab(Tab.DASHBOARD);
+  }, [finesEnabled, activeTab]);
   const [userStats, setUserStats] = useState<UserStats>({
     totalBorrows: 0,
     activeBorrows: 0,
@@ -96,7 +103,7 @@ const UserDashboard: React.FC = () => {
   // Query fines for this user (used for the dashboard summary card)
   const { data: finesData } = useQuery(GET_USER_FINES, {
     variables: { userId: user?.id, take: 100 },
-    skip: !user?.id,
+    skip: !user?.id || !finesEnabled,
     fetchPolicy: "network-only",
   });
   const outstandingFines: number = (finesData?.userFines ?? [])
@@ -202,7 +209,8 @@ const UserDashboard: React.FC = () => {
           <div className="space-y-6">
             {/*
               Four figures that answer "where do I stand": what I've borrowed
-              in total, what's late, what I've given back, what I owe. Overdue
+              in total, what's late, what I've given back, and what I owe (or,
+              where the library charges no fines, what I have out now). Overdue
               and fines turn red only when they are non-zero, so a member in
               good standing sees a calm screen.
             */}
@@ -223,7 +231,9 @@ const UserDashboard: React.FC = () => {
                   value={userStats.overdueBorrows}
                   sub={
                     userStats.overdueBorrows > 0
-                      ? t('userDashboard.overdueHint', 'Return these to stop fines accruing.')
+                      ? finesEnabled
+                        ? t('userDashboard.overdueHint', 'Return these to stop fines accruing.')
+                        : t('userDashboard.overdueHintNoFines', 'Others may be waiting for them.')
                       : t('userDashboard.allOnTime', 'Nothing late.')
                   }
                 />
@@ -233,17 +243,26 @@ const UserDashboard: React.FC = () => {
                   label={t('userDashboard.returned', 'Returned')}
                   value={userStats.returnedBooks}
                 />
-                <StatCard
-                  icon="coins"
-                  tone={outstandingFines > 0 ? 'danger' : 'brand'}
-                  label={t('userDashboard.outstandingFines')}
-                  value={`${outstandingFines.toLocaleString()} F`}
-                  sub={
-                    outstandingFines > 0
-                      ? t('userFines.payInPersonNote')
-                      : t('userDashboard.noFines', 'Nothing owed.')
-                  }
-                />
+                {finesEnabled ? (
+                  <StatCard
+                    icon="coins"
+                    tone={outstandingFines > 0 ? 'danger' : 'brand'}
+                    label={t('userDashboard.outstandingFines')}
+                    value={formatMoney(outstandingFines)}
+                    sub={
+                      outstandingFines > 0
+                        ? t('userFines.payInPersonNote')
+                        : t('userDashboard.noFines', 'Nothing owed.')
+                    }
+                  />
+                ) : (
+                  <StatCard
+                    icon="bookmark"
+                    tone="brand"
+                    label={t('userDashboard.onLoan', 'On loan now')}
+                    value={userStats.activeBorrows}
+                  />
+                )}
               </div>
             )}
 
@@ -282,7 +301,7 @@ const UserDashboard: React.FC = () => {
         return <UserReservations />;
 
       case Tab.MY_FINES:
-        return <UserFines userId={user?.id || ""} />;
+        return finesEnabled ? <UserFines userId={user?.id || ""} /> : null;
 
       case Tab.BROWSE_BOOKS:
         return <UserBookView embedded />;
@@ -299,7 +318,7 @@ const UserDashboard: React.FC = () => {
           title={t('userDashboard.signInRequired', 'You need to be signed in')}
           message={t(
             'userDashboard.signInHint',
-            'Sign in to see your loans, reservations and fines.'
+            'Sign in to see your loans and reservations.'
           )}
         />
       </div>
@@ -311,7 +330,9 @@ const UserDashboard: React.FC = () => {
     { id: Tab.MY_BOOKS,     label: t('userDashboard.tabs.myBooks'),      icon: 'books',    count: userStats.activeBorrows },
     { id: Tab.MY_REQUESTS,  label: t('userDashboard.tabs.myRequests'),   icon: 'history' },
     { id: Tab.RESERVATIONS, label: t('userDashboard.tabs.reservations'), icon: 'bookmark' },
-    { id: Tab.MY_FINES,     label: t('userDashboard.tabs.myFines'),      icon: 'coins' },
+    ...(finesEnabled
+      ? [{ id: Tab.MY_FINES, label: t('userDashboard.tabs.myFines'), icon: 'coins' } as TabItem]
+      : []),
     { id: Tab.BROWSE_BOOKS, label: t('userDashboard.tabs.browse'),       icon: 'search' },
   ];
 

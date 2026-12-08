@@ -51,6 +51,7 @@
       "pending":     "Demandes en attente",
       "history":     "Historique des emprunts",
       "fines":       "Amendes",
+      "settings":    "Paramètres",
       "deleted":     "Corbeille"
     }
   },
@@ -77,7 +78,7 @@
     "borrowed":          "Emprunté",
     "totalCopies":       "Total des exemplaires",
     "pendingRes":        "Réservations en attente",
-    "fineSummary":       "Résumé des amendes (FCFA)",
+    "fineSummary":       "Résumé des amendes",
     "waived":            "Annulées",
     "totalIssued":       "Total émis"
   },
@@ -160,7 +161,7 @@
     "activeLoans":    "{{count}} prêt actif",
     "activeLoans_plural": "{{count}} prêts actifs",
     "overdue":        "{{count}} en retard",
-    "owed":           "{{amount}} FCFA dus",
+    "owed":           "{{amount}} dus",
     "editUserTitle":  "Modifier l'utilisateur",
     "cannotDeleteSelf": "Vous ne pouvez pas supprimer votre propre compte",
     "deleteUser":     "Supprimer l'utilisateur",
@@ -300,7 +301,8 @@
     "currentRate":   "Tarif journalier actuel",
     "currentlyValue":"actuellement {{value}}",
     "setRate":       "Définir le tarif journalier",
-    "rateLabel":     "Tarif journalier (FCFA)",
+    "rateLabel":     "Tarif journalier",
+    "currentRateSub":"Tarif : {{rate}} par jour",
     "apply":         "Appliquer",
     "filter": {
       "all":     "Toutes",
@@ -451,7 +453,29 @@
     "totalBorrows": "Total des emprunts",
     "overdue":      "En retard",
     "returned":     "Livres retournés",
-    "favCategory":  "Catégorie favorite"
+    "favCategory":  "Catégorie favorite",
+    "onLoan":       "En prêt actuellement",
+    "overdueHint":  "Rendez-les pour arrêter l'accumulation des amendes.",
+    "overdueHintNoFines": "D'autres lecteurs les attendent peut-être."
+  },
+  "settings": {
+    "eyebrow":      "Administration",
+    "title":        "Paramètres",
+    "subtitle":     "Le fonctionnement de votre bibliothèque : amendes de retard et réservations.",
+    "finesTitle":   "Amendes de retard",
+    "finesDescription": "Facturer les membres pour chaque jour de retard. Désactivées, les amendes n'apparaissent nulle part dans l'application.",
+    "finesEnabled": "Appliquer des amendes de retard",
+    "finesEnabledHint": "Les amendes déjà enregistrées sont conservées et réapparaissent si vous les réactivez.",
+    "rateLabel":    "Amende par jour de retard",
+    "rateInvalid":  "Saisissez un montant supérieur ou égal à zéro.",
+    "ratePreview":  "Un livre rendu avec 3 jours de retard : {{amount}}",
+    "currency":     "Devise",
+    "reservationsTitle": "Réservations",
+    "reservationsDescription": "Quand un livre réservé est rendu, il est mis de côté pour le premier membre qui l'attend.",
+    "holdLabel":    "Garder un exemplaire rendu pendant (heures)",
+    "holdInvalid":  "Saisissez un nombre entier d'heures entre 1 et 720.",
+    "save":         "Enregistrer",
+    "saved":        "Paramètres enregistrés"
   },
   "browseBooks": {
     "title":       "Catalogue de la bibliothèque",

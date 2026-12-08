@@ -11,10 +11,10 @@ import {
   requireUser,
   userError,
 } from "../context.js";
+import { formatMoney, getInstitution } from "../../services/institution.js";
 import { recordLateFine } from "./fine.js";
 import { createNotification, createNotificationsForStaff } from "./notification.js";
 
-const RESERVATION_PICKUP_HOURS = 48;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const withUserAndBook = { user: true, book: { include: { authors: true } } } as const;
@@ -296,13 +296,14 @@ export const borrowResolvers = {
           include: { user: true, book: true },
         });
 
+        const { currency, reservationHoldHours } = await getInstitution(tx);
         const fine = await recordLateFine(tx, borrow, returnedAt);
         if (fine) {
           await createNotification(tx, {
             userId: borrow.userId,
             type: "FINE_ISSUED",
             title: "Late Return Fine Issued",
-            message: `A fine of ${fine.amount.toLocaleString()} FCFA has been recorded for the late return of "${borrow.book.title}".`,
+            message: `A fine of ${formatMoney(fine.amount, currency)} has been recorded for the late return of "${borrow.book.title}".`,
             link: "/dashboard",
             data: { borrowId: borrow.id, bookTitle: borrow.book.title, amount: fine.amount },
           });
@@ -318,14 +319,14 @@ export const borrowResolvers = {
             where: { id: next.id },
             data: {
               status: "FULFILLED",
-              expiresAt: new Date(Date.now() + RESERVATION_PICKUP_HOURS * 60 * 60 * 1000),
+              expiresAt: new Date(Date.now() + reservationHoldHours * 60 * 60 * 1000),
             },
           });
           await createNotification(tx, {
             userId: next.userId,
             type: "RESERVATION_READY",
             title: "Your Reserved Book is Available",
-            message: `"${borrow.book.title}" is now available for pickup. Please collect it within ${RESERVATION_PICKUP_HOURS} hours.`,
+            message: `"${borrow.book.title}" is now available for pickup. Please collect it within ${reservationHoldHours} hours.`,
             link: "/dashboard",
             data: { reservationId: next.id, bookTitle: borrow.book.title },
           });

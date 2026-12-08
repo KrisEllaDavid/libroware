@@ -69,7 +69,6 @@ services:
       # One-time code the setup wizard asks for, so nobody else on the LAN can
       # claim a fresh install first.
       SETUP_CODE: ${SETUP_CODE:-}
-      FINE_RATE_PER_DAY: ${FINE_RATE_PER_DAY:-100}
       NOTIFICATION_CRON: ${NOTIFICATION_CRON:-0 8 * * *}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}

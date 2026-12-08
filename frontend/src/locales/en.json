@@ -51,6 +51,7 @@
       "pending":     "Pending Requests",
       "history":     "Borrow History",
       "fines":       "Fines",
+      "settings":    "Settings",
       "deleted":     "Recycle Bin"
     }
   },
@@ -77,7 +78,7 @@
     "borrowed":          "Borrowed",
     "totalCopies":       "Total copies",
     "pendingRes":        "Pending reservations",
-    "fineSummary":       "Fine Summary (FCFA)",
+    "fineSummary":       "Fine Summary",
     "waived":            "Waived",
     "totalIssued":       "Total issued"
   },
@@ -160,7 +161,7 @@
     "activeLoans":    "{{count}} active loan",
     "activeLoans_plural": "{{count}} active loans",
     "overdue":        "{{count}} overdue",
-    "owed":           "{{amount}} FCFA owed",
+    "owed":           "{{amount}} owed",
     "editUserTitle":  "Edit User",
     "cannotDeleteSelf": "Cannot delete your own account",
     "deleteUser":     "Delete User",
@@ -300,7 +301,8 @@
     "currentRate":   "Current daily rate",
     "currentlyValue":"currently {{value}}",
     "setRate":       "Set Daily Rate",
-    "rateLabel":     "Daily fine rate (FCFA)",
+    "rateLabel":     "Daily fine rate",
+    "currentRateSub":"Rate: {{rate}} per day",
     "apply":         "Apply",
     "filter": {
       "all":     "All",
@@ -451,7 +453,29 @@
     "totalBorrows": "Total Borrows",
     "overdue":      "Overdue",
     "returned":     "Returned Books",
-    "favCategory":  "Favorite Category"
+    "favCategory":  "Favorite Category",
+    "onLoan":       "On loan now",
+    "overdueHint":  "Return these to stop fines accruing.",
+    "overdueHintNoFines": "Others may be waiting for them."
+  },
+  "settings": {
+    "eyebrow":      "Administration",
+    "title":        "Settings",
+    "subtitle":     "How your library runs: late fines and reservations.",
+    "finesTitle":   "Late fines",
+    "finesDescription": "Charge members for each day a book comes back late. When this is off, nothing about fines appears anywhere in the app.",
+    "finesEnabled": "Charge late fines",
+    "finesEnabledHint": "Fines already recorded are kept, and come back into view if you switch this on again.",
+    "rateLabel":    "Fine per day late",
+    "rateInvalid":  "Enter an amount of zero or more.",
+    "ratePreview":  "A book returned 3 days late: {{amount}}",
+    "currency":     "Currency",
+    "reservationsTitle": "Reservations",
+    "reservationsDescription": "When a reserved book comes back, it is held for the first member waiting for it.",
+    "holdLabel":    "Hold a returned copy for (hours)",
+    "holdInvalid":  "Enter a whole number of hours between 1 and 720.",
+    "save":         "Save settings",
+    "saved":        "Settings saved"
   },
   "browseBooks": {
     "title":       "Library Books",

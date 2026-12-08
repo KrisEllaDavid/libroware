@@ -12,6 +12,7 @@ import FileUpload from '../common/FileUpload';
 import { User, Role } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { useInstitution } from '../../context/InstitutionContext';
 import Pagination from '../common/Pagination';
 import {
   Avatar,
@@ -53,6 +54,7 @@ const PAGE_SIZE = 25;
 
 const UserManagement: React.FC = () => {
   const { t } = useTranslation();
+  const { finesEnabled, formatMoney } = useInstitution();
   const { user: currentUser, isAdmin } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
   const [allUsers, setAllUsers] = useState<User[]>([]);
@@ -581,9 +583,9 @@ const UserManagement: React.FC = () => {
                     {t('users.overdue', { count: user.overdueBorrowCount })}
                   </Tag>
                 )}
-                {!!user.outstandingFines && (
+                {finesEnabled && !!user.outstandingFines && (
                   <Tag tone="warning" size="sm" icon="coins">
-                    {t('users.owed', { amount: user.outstandingFines.toLocaleString() })}
+                    {t('users.owed', { amount: formatMoney(user.outstandingFines) })}
                   </Tag>
                 )}
               </div>

@@ -12,6 +12,7 @@ import { bookResolvers } from "./book.js";
 import { borrowResolvers } from "./borrow.js";
 import { authorResolvers, categoryResolvers } from "./catalog.js";
 import { fineResolvers } from "./fine.js";
+import { institutionResolvers } from "./institution.js";
 import { notificationResolvers } from "./notification.js";
 import { reservationResolvers } from "./reservation.js";
 import { reviewResolvers } from "./review.js";
@@ -21,6 +22,7 @@ import { userResolvers } from "./user.js";
 type ResolverMap = Record<string, Record<string, unknown>>;
 
 const modules: ResolverMap[] = [
+  institutionResolvers,
   userResolvers,
   bookResolvers,
   authorResolvers,

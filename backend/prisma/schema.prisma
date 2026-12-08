@@ -197,3 +197,42 @@ model AuditLog {
   @@index([model, recordId])
   @@index([userId])
 }
+
+/// The institution this installation serves: always one row, id 1, inserted by
+/// its migration. setupCompletedAt stays null until the setup wizard finishes.
+model Institution {
+  id                   Int             @id @default(1)
+  name                 String          @default("")
+  shortName            String          @default("")
+  type                 InstitutionType @default(UNIVERSITY)
+  address              String?
+  email                String?
+  phone                String?
+  website              String?
+  /// When the logo last changed (null: no logo). Part of the logo's URL, so
+  /// browsers fetch a new logo instead of showing a cached one.
+  logoUpdatedAt        DateTime?
+  primaryColor         String          @default("#1F7454")
+  accentColor          String          @default("#D97706")
+  defaultLanguage      String          @default("fr")
+
+  // ── Library rules ──
+  /// Off: no fines are recorded, and nothing about fines is shown anywhere.
+  finesEnabled         Boolean         @default(false)
+  fineRatePerDay       Float           @default(100)
+  /// ISO 4217 code; XAF is the Central African CFA franc.
+  currency             String          @default("XAF")
+  /// How long a returned copy is held for the next person in the queue.
+  reservationHoldHours Int             @default(48)
+
+  setupCompletedAt     DateTime?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+}
+
+enum InstitutionType {
+  UNIVERSITY
+  SCHOOL
+  INSTITUTE
+  OTHER
+}

@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation } from '@apollo/client';
 import { useTranslation } from 'react-i18next';
-import { GET_ALL_FINES, GET_FINE_RATE } from '../../graphql/queries';
-import { WAIVE_FINE, MARK_FINE_PAID, SET_FINE_RATE } from '../../graphql/mutations';
+import { GET_ALL_FINES } from '../../graphql/queries';
+import { WAIVE_FINE, MARK_FINE_PAID } from '../../graphql/mutations';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
+import { useInstitution, useUpdateLibraryRules } from '../../context/InstitutionContext';
 import {
   Button,
   Card,
@@ -51,6 +53,8 @@ interface Fine {
 const FinesManagement: React.FC = () => {
   const { t } = useTranslation();
   const { addToast } = useToast();
+  const { isAdmin } = useAuth();
+  const { institution, formatMoney: fmt } = useInstitution();
   const [filter, setFilter]       = useState<'all' | 'pending' | 'waived'>('all');
   const [newRate, setNewRate]      = useState('');
   const [showRateForm, setShowRateForm] = useState(false);
@@ -62,14 +66,15 @@ const FinesManagement: React.FC = () => {
     fetchPolicy: 'network-only',
   });
 
-  const { data: rateData, refetch: refetchRate } = useQuery(GET_FINE_RATE, {
-    fetchPolicy: 'network-only',
-  });
-  const currentRate: number | undefined = rateData?.fineRatePerDay;
+  const currentRate: number | undefined = institution?.fineRatePerDay;
 
   const [waiveFine]   = useMutation(WAIVE_FINE,     { onCompleted: () => { addToast(t('fines.waivedToast'), 'success'); refetch(); }, onError: (e) => addToast(e.message, 'error') });
   const [markPaid]    = useMutation(MARK_FINE_PAID,  { onCompleted: () => { addToast(t('fines.paidToast'), 'success'); refetch(); }, onError: (e) => addToast(e.message, 'error') });
-  const [setFineRate] = useMutation(SET_FINE_RATE,   { onCompleted: () => { addToast(t('fines.rateUpdated'), 'success'); setShowRateForm(false); setNewRate(''); refetchRate(); }, onError: (e) => addToast(e.message, 'error') });
+  const [saveRules]   = useUpdateLibraryRules();
+  const setFineRate = (ratePerDay: number) =>
+    saveRules({ variables: { input: { fineRatePerDay: ratePerDay } } })
+      .then(() => { addToast(t('fines.rateUpdated'), 'success'); setShowRateForm(false); setNewRate(''); })
+      .catch((e: Error) => addToast(e.message, 'error'));
 
   // Pre-fill the input with the current rate so the admin sees what they're changing
   const openRateForm = () => {
@@ -83,8 +88,6 @@ const FinesManagement: React.FC = () => {
   const totalCollected = fines.filter(f => f.paidAt).reduce((s, f) => s + f.amount, 0);
   const totalWaived = fines.filter(f => f.waived).reduce((s, f) => s + f.amount, 0);
 
-  const fmt = (n: number) => `${n.toLocaleString()} FCFA`;
-
   return (
     <div className="space-y-6 sm:space-y-8">
       <PageHeader
@@ -96,13 +99,16 @@ const FinesManagement: React.FC = () => {
           'Overdue charges raised against members, and the daily rate they accrue at.'
         )}
         actions={
-          <Button
-            icon="settings"
-            onClick={openRateForm}
-            aria-expanded={showRateForm}
-          >
-            {t('fines.setRate')}
-          </Button>
+          // The rate is a library rule, which only admins change.
+          isAdmin() ? (
+            <Button
+              icon="settings"
+              onClick={openRateForm}
+              aria-expanded={showRateForm}
+            >
+              {t('fines.setRate')}
+            </Button>
+          ) : undefined
         }
       />
 
@@ -131,15 +137,15 @@ const FinesManagement: React.FC = () => {
           label={t('fines.waived')}
           value={fmt(totalWaived)}
           sub={t('fines.currentRateSub', {
-            rate: currentRate !== undefined ? currentRate.toLocaleString() : '—',
-            defaultValue: `Rate: ${currentRate !== undefined ? currentRate.toLocaleString() : '—'} FCFA per day`,
+            rate: currentRate !== undefined ? fmt(currentRate) : '—',
+            defaultValue: `Rate: ${currentRate !== undefined ? fmt(currentRate) : '—'} per day`,
           })}
         />
       </div>
 
       {/* Rate editor — inline, not a modal. Changing the rate is a one-field
           edit; a dialog for it would be heavier than the task. */}
-      {showRateForm && (
+      {showRateForm && isAdmin() && (
         <Card className="animate-slide-down">
           <CardBody>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -154,7 +160,7 @@ const FinesManagement: React.FC = () => {
                 label={t('fines.rateLabel')}
                 hint={
                   currentRate !== undefined
-                    ? t('fines.currentlyValue', { value: currentRate.toLocaleString() })
+                    ? t('fines.currentlyValue', { value: fmt(currentRate) })
                     : undefined
                 }
                 wrapperClassName="flex-1"
@@ -162,8 +168,8 @@ const FinesManagement: React.FC = () => {
               <div className="flex gap-2">
                 <Button
                   variant="primary"
-                  onClick={() => setFineRate({ variables: { ratePerDay: parseFloat(newRate) } })}
-                  disabled={!newRate || isNaN(parseFloat(newRate))}
+                  onClick={() => setFineRate(parseFloat(newRate))}
+                  disabled={!newRate || isNaN(parseFloat(newRate)) || parseFloat(newRate) < 0}
                 >
                   {t('fines.apply')}
                 </Button>
@@ -264,8 +270,7 @@ const FinesManagement: React.FC = () => {
                           data-numeric
                           className="whitespace-nowrap font-semibold text-gray-900 dark:text-white"
                         >
-                          {fine.amount.toLocaleString()}
-                          <span className="ml-1 text-xs font-normal text-gray-400">FCFA</span>
+                          {fmt(fine.amount)}
                         </span>
                       </TD>
 

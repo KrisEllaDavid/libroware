@@ -7,6 +7,7 @@ import {
   signupPerAddress,
   tooManyAttempts,
 } from "../../services/attempts.js";
+import { getInstitution } from "../../services/institution.js";
 import {
   type Ctx,
   type Page,
@@ -270,6 +271,7 @@ export const userResolvers = {
       ctx.prisma.borrow.count({ where: { userId: parent.id, status: "OVERDUE" } }),
 
     outstandingFines: async (parent: User, _: unknown, ctx: Ctx) => {
+      if (!(await getInstitution(ctx.prisma)).finesEnabled) return 0;
       const agg = await ctx.prisma.fine.aggregate({
         where: { userId: parent.id, waived: false, paidAt: null },
         _sum: { amount: true },

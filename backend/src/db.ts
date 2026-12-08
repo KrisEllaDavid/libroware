@@ -12,7 +12,7 @@ import { PrismaClient } from "@prisma/client";
 export const auditContext = new AsyncLocalStorage<{ userId: string | null }>();
 
 const AUDITED_MODELS = new Set([
-  "User", "Book", "Borrow", "Author", "Category", "Fine", "Reservation", "Review",
+  "User", "Book", "Borrow", "Author", "Category", "Fine", "Reservation", "Review", "Institution",
 ]);
 const AUDITED_OPS: Record<string, string> = {
   create: "CREATE",
