@@ -50,10 +50,12 @@ requests at load**, and the service-worker versioning discipline.
 
 These shape every phase:
 
-1. **Assume no internet access.** The app currently calls `ui-avatars.com` (avatars),
-   `fontshare.com` (fonts) and `openlibrary.org` (ISBN lookup). On an isolated LAN these break
-   silently. Fonts get self-hosted, avatars become locally rendered initials, and ISBN lookup
-   becomes optional ("online enrichment" when internet is available).
+1. **Assume no internet access.** The app used to call `ui-avatars.com` (avatars),
+   `fontshare.com` (fonts), `cdn.jsdelivr.net` (image-compression worker) and `openlibrary.org`
+   (ISBN lookup). On an isolated LAN these break silently. Done in Phase 0: fonts are self-hosted,
+   avatars are locally rendered initials, photos compress without the CDN worker, and ISBN lookup
+   is optional "online enrichment" that times out with a clear message. Remaining: covers found
+   by ISBN lookup are still remote OpenLibrary URLs (Phase 3 downloads them into storage).
 2. **PWA install and service workers need HTTPS.** Browsers only allow them on `https://` or
    `localhost`. `http://192.168.x.x` can open the app, but it will **never** show an install
    prompt or work offline. See **[D1]**.
@@ -76,7 +78,7 @@ Before building on it:
       network mode.
 - [x] Stop committing `backend/generated/prisma`. It was stale; generate it at install/build instead.
 - [x] Fix the `express-rate-limit` IPv6 key warning and apply the limiter to `login`.
-- [ ] Remove internet dependencies (see §2.1).
+- [x] Remove internet dependencies (see §2.1).
 - [x] Add a `/health` endpoint, then a first `scripts/smoke-check.mjs` (login, catalogue, borrow, return).
 - [x] Security and correctness fixes found during the conversion: self-promotion to ADMIN through
       `updateUser`, password change without the current password, loans/fines/reservations readable
@@ -85,7 +87,7 @@ Before building on it:
 - [x] Frontend typechecks again: hand-written stubs had replaced the real Apollo and React Router
       types (33 errors); the frontend image now runs `tsc` before building.
 - [x] Convert the backend to TypeScript **[D2]** (tsc build, typed Prisma client, Dockerfile modelled on esignprep's).
-- [ ] Remove Capacitor (`android/`, `capacitor.config.ts`, `@capacitor/*`, `cap:*` and `android:*` scripts) **[D3]**.
+- [x] Remove Capacitor (`android/`, `capacitor.config.ts`, `@capacitor/*`, `cap:*` and `android:*` scripts) **[D3]**.
 
 ## 4. Phase 1: The installable appliance
 
@@ -138,6 +140,10 @@ A `File` table records `driver`, `key`, `mime`, `size` and `sha256`. Covers, ava
 e-book files all go through it. Switching drivers is a setting, and existing files keep the
 driver they were stored with.
 
+Remote cover URLs (from the OpenLibrary lookup, or existing Cloudinary covers) are fetched once
+when internet is available and stored through the active driver, so the catalogue never depends
+on an outside host at read time.
+
 ### 6.2 E-books
 - `Book.format`: `PHYSICAL | DIGITAL | BOTH`. A digital book has one or more files (PDF first,
   EPUB next).
@@ -181,6 +187,8 @@ downloadable report** (created, updated, skipped, errors).
 
 - Plain and simple: no decorative animation, no AI features. Dark mode and fr/en remain.
 - The Electron server-URL settings screen is shown only inside Electron, never in the web app.
+  On first launch the desktop app asks for the institution's server address; the hardcoded
+  `REMOTE_URL` (an old public IP in `frontend/src/config/api.ts`) goes away.
 
 ## 8. Phase 6: PWA
 
