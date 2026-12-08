@@ -9,10 +9,6 @@
   "main": "electron/main.cjs",
   "dependencies": {
     "@apollo/client": "^3.13.8",
-    "@capacitor/app": "^6.0.0",
-    "@capacitor/core": "^6.2.0",
-    "@capacitor/splash-screen": "^6.0.0",
-    "@capacitor/status-bar": "^6.0.0",
     "@types/node": "^20.11.0",
     "@types/react": "~18.2.38",
     "@types/react-dom": "~18.2.17",
@@ -41,13 +37,7 @@
     "desktop:preview": "npm run build:electron && electron .",
     "desktop:win": "npm run build:electron && electron-builder --win nsis --publish never",
     "desktop:win:all": "npm run build:electron && electron-builder --win nsis msi --publish never",
-    "desktop:linux": "npm run build:electron && electron-builder --linux deb AppImage --publish never",
-    "cap:sync": "cap sync",
-    "cap:android": "cap open android",
-    "cap:ios": "cap open ios",
-    "android:debug": "npm run build && npx cap sync android && cd android && gradlew.bat assembleDebug",
-    "android:release": "npm run build && npx cap sync android && cd android && gradlew.bat assembleRelease",
-    "ios:build": "npm run build && npx cap sync ios"
+    "desktop:linux": "npm run build:electron && electron-builder --linux deb AppImage --publish never"
   },
   "build": {
     "appId": "com.libroware.app",
@@ -122,9 +112,6 @@
     ]
   },
   "devDependencies": {
-    "@capacitor/android": "^6.0.0",
-    "@capacitor/cli": "^8.3.4",
-    "@capacitor/ios": "^6.0.0",
     "@types/file-saver": "^2.0.7",
     "@vitejs/plugin-react": "^5.0.0",
     "autoprefixer": "^10.4.16",

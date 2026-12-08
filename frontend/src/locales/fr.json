@@ -608,7 +608,6 @@
     "noteCloudinary":   "CDN & stockage d'images cloud",
     "noteNodemailer":   "Envoi d'e-mails transactionnels",
     "noteCron":         "Tâches planifiées en arrière-plan",
-    "noteCapacitor":    "Application native iOS / Android",
     "noteElectron":     "Application bureau Windows / macOS",
     "noteCharts":       "Tableaux de bord analytiques",
     "noteI18n":         "Internationalisation EN / FR",

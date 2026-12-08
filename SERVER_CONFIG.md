@@ -44,8 +44,8 @@ PORT=5000
 NODE_ENV=production
 CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>
 
-# Web + Electron + Capacitor mobile origins
-ALLOWED_ORIGINS=http://185.217.125.37:3030,libroware://localhost,capacitor://localhost,https://localhost
+# Web + Electron desktop origins
+ALLOWED_ORIGINS=http://185.217.125.37:3030,libroware://localhost
 ```
 
 > When your domain is ready, add it to `ALLOWED_ORIGINS` and redeploy.
@@ -260,7 +260,7 @@ certbot --nginx -d yourdomain.com
 ### C. Update ALLOWED_ORIGINS in the server .env
 
 ```env
-ALLOWED_ORIGINS=https://yourdomain.com,http://185.217.125.37:3030,libroware://localhost,capacitor://localhost,https://localhost
+ALLOWED_ORIGINS=https://yourdomain.com,http://185.217.125.37:3030,libroware://localhost
 ```
 
 Update the `ENV_FILE` GitHub secret to match, then redeploy.

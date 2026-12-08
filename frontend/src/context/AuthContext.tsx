@@ -9,13 +9,12 @@ import { User, Role } from "../types";
 import { client, AUTH_EXPIRED_EVENT } from "../apollo-client";
 import { LOGOUT } from "../graphql/mutations";
 
-// Electron and Capacitor identify themselves via global APIs.
-// In those environments we fall back to bearer-token auth (stored in localStorage)
-// because httpOnly cookies don't reliably cross the custom-scheme boundary
-// (libroware:// / capacitor://). Web uses the httpOnly cookie exclusively.
+// The Electron desktop app identifies itself through its preload API. It
+// falls back to bearer-token auth (stored in localStorage) because the
+// httpOnly cookie does not cross its custom-scheme boundary (libroware://).
+// The web app (and the installed PWA) uses the httpOnly cookie exclusively.
 const isNativeApp =
-  typeof window !== "undefined" &&
-  (!!(window as any).electronAPI || !!(window as any).Capacitor);
+  typeof window !== "undefined" && !!(window as any).electronAPI;
 
 interface AuthContextType {
   isAuthenticated: boolean;
@@ -43,7 +42,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   useEffect(() => {
     // Rehydrate session from localStorage.
     // Web: only user JSON is stored (token lives in the httpOnly cookie).
-    // Electron/Capacitor: both token and user are stored.
+    // Electron: both token and user are stored.
     const storedToken = localStorage.getItem("token");
     const storedUser  = localStorage.getItem("user");
 
@@ -63,7 +62,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const login = (newToken: string, newUser: User) => {
     if (isNativeApp && newToken) {
-      // Electron/Capacitor: persist bearer token for Authorization header
+      // Electron: persist bearer token for the Authorization header
       localStorage.setItem("token", newToken);
       setToken(newToken);
     } else {

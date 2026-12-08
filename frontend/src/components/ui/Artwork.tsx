@@ -5,8 +5,8 @@ import cn from "./cn";
  * Original line-and-block artwork, drawn in the brand palette.
  *
  * Inline SVG rather than raster files or a CDN: the app ships as an Electron
- * desktop build and a Capacitor mobile build that both have to render with no
- * network, it stays crisp at any density, and it costs a few kB instead of a
+ * desktop build and an installable web app on a campus LAN, both of which
+ * have to render with no internet access, it stays crisp at any density, and it costs a few kB instead of a
  * few hundred. Stock photography of a library would also date the product and
  * clash with the tuned green — this is built from the same tokens.
  */

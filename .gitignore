@@ -27,17 +27,6 @@ out
 # Electron build output
 frontend/dist-desktop/
 
-# Android (generated Gradle files, keep src)
-frontend/android/.gradle/
-frontend/android/app/build/
-frontend/android/build/
-frontend/android/local.properties
-
-# iOS (generated Xcode build artifacts)
-frontend/ios/App/Pods/
-frontend/ios/App/App.xcworkspace/xcuserdata/
-frontend/ios/App/build/
-
 # Editor directories
 .vscode/*
 !.vscode/extensions.json

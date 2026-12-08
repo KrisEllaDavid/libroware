@@ -64,7 +64,6 @@ const STACK: TechGroup[] = [
   {
     catKey: 'catCross', color: 'indigo',
     items: [
-      { name: 'Capacitor 6', noteKey: 'noteCapacitor' },
       { name: 'Electron',    noteKey: 'noteElectron'  },
     ],
   },
