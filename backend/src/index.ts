@@ -10,6 +10,8 @@
  */
 
 import { createHash } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
+import { access, mkdir } from "node:fs/promises";
 import { ApolloServer } from "@apollo/server";
 import { expressMiddleware } from "@as-integrations/express4";
 import cookieParser from "cookie-parser";
@@ -44,10 +46,40 @@ const globalLimiter = rateLimit({
   keyGenerator: sessionOrIpKey,
 });
 
+/**
+ * Whether a request comes from a page this server itself served. Browsers send
+ * Origin on every POST, same-origin ones included, and a school reaches the
+ * server by its name or by its LAN address. Behind nginx the page and the API
+ * share one origin either way, so no list has to name every address.
+ * (nginx passes the Host header as the browser sent it, port included, and
+ * X-Forwarded-Proto, which `trust proxy` turns into req.protocol.)
+ */
+function isSameOrigin(req: Request, origin: string): boolean {
+  const host = req.get("host");
+  return host !== undefined && origin === `${req.protocol}://${host}`;
+}
+
+/**
+ * The storage folder is a host directory mounted into the container. If its
+ * owner is wrong, say so at boot rather than on the first upload.
+ */
+async function checkStorage(): Promise<void> {
+  try {
+    await mkdir(config.storageRoot, { recursive: true });
+    await access(config.storageRoot, fsConstants.W_OK);
+  } catch (err) {
+    throw new Error(
+      `storage folder ${config.storageRoot} is not writable (${(err as Error).message}). ` +
+        "In the appliance it must be owned by uid 1001.",
+    );
+  }
+}
+
 /** Outcomes a user can cause and act on; anything else gets logged. */
 const EXPECTED_ERRORS = new Set(["BAD_USER_INPUT", "UNAUTHENTICATED", "FORBIDDEN", "TOO_MANY_REQUESTS"]);
 
 async function main(): Promise<void> {
+  await checkStorage();
   const app = express();
   app.set("trust proxy", 1);
   app.disable("x-powered-by");
@@ -82,16 +114,19 @@ async function main(): Promise<void> {
 
   app.use(
     "/graphql",
-    cors({
-      // No Origin header: same-origin requests through nginx, curl, health checks.
-      origin: (origin, callback) => {
-        if (!origin || config.allowedOrigins.includes(origin)) return callback(null, true);
-        callback(new Error(`CORS: origin '${origin}' not allowed`));
-      },
-      credentials: true,
-      allowedHeaders: ["Content-Type", "Authorization", "apollo-require-preflight"],
-      methods: ["GET", "POST", "OPTIONS"],
-      maxAge: 86_400,
+    cors((req, callback) => {
+      // No Origin header: curl, health checks, server-to-server.
+      const origin = req.headers.origin;
+      const allowed =
+        !origin || config.allowedOrigins.includes(origin) || isSameOrigin(req as Request, origin);
+      if (!allowed) return callback(new Error(`CORS: origin '${origin}' not allowed`));
+      callback(null, {
+        origin: true,
+        credentials: true,
+        allowedHeaders: ["Content-Type", "Authorization", "apollo-require-preflight"],
+        methods: ["GET", "POST", "OPTIONS"],
+        maxAge: 86_400,
+      });
     }),
     express.json({ limit: "50mb" }),
     globalLimiter,

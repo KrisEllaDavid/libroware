@@ -25,8 +25,14 @@ export interface Config {
   jwtSecret: string;
   /** Adds the Secure flag to the session cookie. Must be true behind HTTPS. */
   cookieSecure: boolean;
-  /** Browser origins allowed to call the API directly (the nginx front needs none). */
+  /**
+   * Extra browser origins allowed to call the API (the Vite dev server, a
+   * desktop build pointed at another host). Pages served by the API's own
+   * front, under any name or address, need no entry: see isSameOrigin.
+   */
   allowedOrigins: string[];
+  /** Where uploaded files live. A bind-mounted host folder in the appliance. */
+  storageRoot: string;
   /** Starting fine rate per overdue day, until it is changed in the app. */
   fineRatePerDay: number;
   notificationCron: string;
@@ -94,6 +100,7 @@ function load(): Config {
       .split(",")
       .map((o) => o.trim())
       .filter(Boolean),
+    storageRoot: process.env.STORAGE_ROOT || "./data",
     fineRatePerDay: readInt("FINE_RATE_PER_DAY", 100),
     notificationCron: process.env.NOTIFICATION_CRON || "0 8 * * *",
     smtp: readSmtp(),

@@ -55,3 +55,6 @@ yarn-error.log*
 *.tmp
 *.swp
 *.swo
+
+# Uploaded files in development (STORAGE_ROOT defaults to ./data)
+/data/
