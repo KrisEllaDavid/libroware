@@ -91,18 +91,34 @@ Before building on it:
 
 ## 4. Phase 1: The installable appliance
 
-- [ ] Compose stack `db` + `api` + `web` (nginx single origin, esignprep's `nginx.conf` adapted:
-      `/graphql`, `/files`, `/api/uploads`, PWA headers, SPA fallback, large upload limit).
-- [ ] **Storage location.** `STORAGE_ROOT`, bind-mounted from a host path (default
-      `/srv/libroware/data`). The datacenter can put that path on SAN or NFS. Database data goes in
-      `/srv/libroware/db` the same way, so everything to back up sits in one place.
-- [ ] HTTPS per **[D1]**: certificate via DNS-01, served by the `web` container on 443 with 80 redirecting to it, renewed automatically.
-- [ ] `install.sh`: checks Docker, asks for the hostname, generates secrets into `.env`, starts the
-      stack, prints the URL and a **one-time setup code** (§5).
-- [ ] `update.sh` (pull or load new images, then restart; migrations apply on boot),
-      `backup.sh` / `restore.sh` (`pg_dump` plus storage archive), nightly backup container with retention.
-- [ ] Versioned images published by GitHub Actions to GHCR. An **offline bundle**
-      (`docker save` tarball + scripts) for VMs with no internet.
+Operator guide: [deploy/README.md](../deploy/README.md).
+
+- [x] Compose stack `db` + `api` + `web` + `backup` (+ `acme` with Let's Encrypt). nginx serves
+      the app and the API on one origin: `/api/*`, `/graphql`, `/files/`, `/health`, PWA headers,
+      SPA fallback, 600 MB upload limit. The API accepts requests from its own pages under any
+      name or LAN address (Origin matched against Host), so no origin list needs maintaining.
+- [x] **Storage location.** Everything under `DATA_DIR` (default `/srv/libroware`): `db/`,
+      `storage/` (`STORAGE_ROOT`, owned by uid 1001, checked at API boot), `backups/`, `certs/`,
+      `acme/`. Postgres uses ICU collation, so French titles sort correctly.
+- [x] HTTPS per **[D1]**: `deploy/cert.sh` with Let's Encrypt over DNS-01 (acme.sh, provider API,
+      auto-renewal; nginx reloads when the files change), manual TXT, imported certificate, or
+      self-signed. Port 80 redirects to HTTPS; HSTS only with a trusted certificate.
+      *Let's Encrypt itself is untested: it needs a real domain and DNS API credentials.*
+- [x] `install.sh`: checks Docker, asks the questions (or takes flags), generates secrets into
+      `.env`, loads or pulls images, starts the stack, sets up the certificate and creates the
+      first administrator. The **setup code** is generated into `.env` now; printing it moves to
+      Phase 2 with the wizard that uses it.
+- [x] `update.sh` (backup, replace scripts, load or pull images, restart; migrations on boot,
+      rollback instructions on failure), `backup.sh` / `restore.sh` (`pg_dump` plus storage archive;
+      a pre-restore backup first), nightly backup container with retention.
+- [x] `.github/workflows/release.yml`: on a `v*` tag, builds the images, installs the offline bundle
+      on the runner and checks it, then pushes to GHCR and attaches both bundles to a release.
+      **New GHCR packages are private**: make `libroware-api` and `libroware-web` public (or use
+      the offline bundle) so schools can pull them.
+
+Tested on 2026-12-09 from an offline bundle in a Linux container driving Docker: install, the
+smoke check (21/21) over HTTPS through nginx, backup, restore and undoing a restore, certificate
+import (and refusal of a mismatched key), update to a new version, and the nightly schedule.
 
 ## 5. Phase 2: Setup wizard and branding
 
