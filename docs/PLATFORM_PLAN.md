@@ -122,9 +122,11 @@ import (and refusal of a mismatched key), update to a new version, and the night
 
 ## 5. Phase 2: Setup wizard and branding
 
-**First run.** While no institution is configured, every route redirects to `/setup`. The wizard
-asks for the **setup code** printed by `install.sh`, so nobody else on the LAN can claim the
-instance first. Once finished, it locks permanently.
+**First run.** While no institution is configured, the setup wizard replaces the app. On a fresh
+install it asks for the **setup code** printed by `install.sh`, so nobody else on the LAN can claim
+the instance first, and creates the first administrator. On an install upgraded from a version
+without it, the existing administrators sign in and fill in the rest. Once finished, it locks
+permanently.
 
 Wizard steps:
 
@@ -156,7 +158,11 @@ Progress:
       rules (`finesEnabled`, daily rate, currency, reservation hold hours) editable by admins in
       **Admin → Settings** through `updateLibraryRules`, and audited. Replaces the in-memory fine
       rate and `FINE_RATE_PER_DAY`.
-- [ ] Setup wizard and setup code.
+- [x] Setup wizard and setup code: `setupStatus`, `verifySetupCode` (throttled, 10 tries per
+      15 minutes per address), `completeSetup` (locks the row, so two wizards cannot both finish);
+      `install.sh` prints the code instead of creating an administrator. Identity, contact details,
+      colours (with a contrast warning), default language and library rules; the same fields
+      under **Admin → Settings**. Tested in Chrome on a fresh install and on an upgraded one.
 - [ ] Identity and branding (logo, colours, icons, manifest).
 - [ ] Patron categories and loan rules.
 

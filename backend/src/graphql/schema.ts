@@ -164,6 +164,51 @@ input LibraryRulesInput {
   reservationHoldHours: Int
 }
 
+"Who the institution is. Optional fields left out are kept; blank ones are cleared."
+input InstitutionProfileInput {
+  name: String!
+  shortName: String
+  type: InstitutionType
+  address: String
+  email: String
+  phone: String
+  website: String
+  "Hex colour, #RRGGBB."
+  primaryColor: String
+  accentColor: String
+  "fr or en."
+  defaultLanguage: String
+}
+
+"Where first-run setup stands. Public, so the app knows to show the wizard."
+type SetupStatus {
+  configured: Boolean!
+  "No administrator exists yet: the wizard asks for the setup code and creates one."
+  needsAdmin: Boolean!
+}
+
+input SetupAdminInput {
+  firstName: String!
+  lastName: String!
+  email: String!
+  password: String!
+}
+
+input CompleteSetupInput {
+  "Required while no administrator exists."
+  setupCode: String
+  profile: InstitutionProfileInput!
+  rules: LibraryRulesInput!
+  "Required while no administrator exists; ignored otherwise."
+  admin: SetupAdminInput
+}
+
+type SetupResult {
+  institution: Institution!
+  "Set when setup created the first administrator, who is now signed in."
+  auth: AuthPayload
+}
+
 type Reservation {
   id: ID!
   user: User!
@@ -377,6 +422,7 @@ type Query {
 
   # Institution settings (public)
   institution: Institution!
+  setupStatus: SetupStatus!
 
   # Fine queries
   fine(borrowId: ID!): Fine
@@ -440,7 +486,12 @@ type Mutation {
   restoreBook(id: ID!): Book!
   hardDeleteBook(id: ID!): Book!
 
+  # First-run setup (setup code, or an admin session on an upgraded install)
+  verifySetupCode(code: String!): Boolean!
+  completeSetup(input: CompleteSetupInput!): SetupResult!
+
   # Institution settings (admin only)
+  updateInstitutionProfile(input: InstitutionProfileInput!): Institution!
   updateLibraryRules(input: LibraryRulesInput!): Institution!
 
   # Fine mutations

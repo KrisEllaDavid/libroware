@@ -261,7 +261,34 @@ export const MARK_FINE_PAID = gql`
   }
 `;
 
+// First-run setup
+export const VERIFY_SETUP_CODE = gql`
+  mutation VerifySetupCode($code: String!) {
+    verifySetupCode(code: $code)
+  }
+`;
+
+export const COMPLETE_SETUP = gql`
+  mutation CompleteSetup($input: CompleteSetupInput!) {
+    completeSetup(input: $input) {
+      institution { ...InstitutionFields }
+      auth {
+        token
+        user { id email firstName lastName role profilePicture requiresPasswordChange }
+      }
+    }
+  }
+  ${INSTITUTION_FIELDS}
+`;
+
 // Institution settings (admin only)
+export const UPDATE_INSTITUTION_PROFILE = gql`
+  mutation UpdateInstitutionProfile($input: InstitutionProfileInput!) {
+    updateInstitutionProfile(input: $input) { ...InstitutionFields }
+  }
+  ${INSTITUTION_FIELDS}
+`;
+
 export const UPDATE_LIBRARY_RULES = gql`
   mutation UpdateLibraryRules($input: LibraryRulesInput!) {
     updateLibraryRules(input: $input) { ...InstitutionFields }

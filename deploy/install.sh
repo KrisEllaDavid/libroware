@@ -10,18 +10,19 @@
 #   --install-dir DIR    settings and scripts (default /opt/libroware)
 #   --http-port N --https-port N   (defaults 80 and 443)
 #   --timezone TZ        (default: this machine's)
-#   --admin-email EMAIL  first administrator; skipped when absent with --yes
 #   --build              build the images from this checkout instead of pulling
 #   --yes                take defaults for anything not given; no questions
 #
 # Run it from an unpacked release bundle (images.tar.gz inside means no
-# internet is needed) or from a git checkout with --build.
+# internet is needed) or from a git checkout with --build. It ends with the
+# address to open and a setup code: the setup wizard asks for that code, then
+# creates the first administrator.
 
 source "$(dirname "$0")/lib.sh"
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,/^$/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit "${1:-0}"; }
 
-SERVER_NAME="" TLS="" DATA_DIR="" HTTP_PORT="" HTTPS_PORT="" TIMEZONE="" ADMIN_EMAIL="" BUILD=0
+SERVER_NAME="" TLS="" DATA_DIR="" HTTP_PORT="" HTTPS_PORT="" TIMEZONE="" BUILD=0
 while [ $# -gt 0 ]; do
   case $1 in
     --server-name) SERVER_NAME=$2; shift 2 ;;
@@ -31,7 +32,6 @@ while [ $# -gt 0 ]; do
     --http-port) HTTP_PORT=$2; shift 2 ;;
     --https-port) HTTPS_PORT=$2; shift 2 ;;
     --timezone) TIMEZONE=$2; shift 2 ;;
-    --admin-email) ADMIN_EMAIL=$2; shift 2 ;;
     --build) BUILD=1; shift ;;
     --yes) ASSUME_YES=1; shift ;;
     -h | --help) usage ;;
@@ -189,25 +189,10 @@ case $TLS in
     ;;
 esac
 
-# ── First administrator ──────────────────────────────────────────────────────
-# Until the setup wizard (next release) takes this over.
-step "First administrator"
-if [ -z "$ADMIN_EMAIL" ] && [ "${ASSUME_YES:-0}" != 1 ]; then
-  ask ADMIN_EMAIL "Administrator's email (empty to skip)" ""
-fi
-first="" last=""
-if [ -n "$ADMIN_EMAIL" ]; then
-  ask first "First name" "Admin"
-  ask last "Last name" "Libroware"
-  compose exec -T api node dist/scripts/create-user.js --role ADMIN \
-    --email "$ADMIN_EMAIL" --firstName "$first" --lastName "$last" | sed 's/^/  /'
-else
-  info "Skipped. Later: cd $INSTALL_DIR && docker compose exec api node dist/scripts/create-user.js --role ADMIN --email you@school.cm"
-fi
-
 # ── Done ─────────────────────────────────────────────────────────────────────
 step "Done"
 info "Open:        $B$(site_url)$N"
+info "Setup code:  $B$(env_get SETUP_CODE)$N  (the setup wizard asks for it, then creates the first administrator)"
 info "Data:        $DATA_DIR (back up this folder, or copy $DATA_DIR/backups off the machine)"
 info "Settings:    $ENV_FILE"
 info "Backups:     every night at $(env_get BACKUP_TIME), kept $(env_get BACKUP_KEEP_DAYS) days"

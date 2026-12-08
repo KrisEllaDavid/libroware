@@ -10,7 +10,7 @@ import AuditLogViewer from "./admin/AuditLogViewer";
 import AnalyticsDashboard from "./dashboard/AnalyticsDashboard";
 import PendingRequests from "./admin/PendingRequests";
 import BorrowHistory from "./admin/BorrowHistory";
-import LibrarySettings from "./admin/LibrarySettings";
+import SettingsPage from "./settings/SettingsPage";
 import { useInstitution } from "../context/InstitutionContext";
 import { useLocation, Navigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -130,7 +130,7 @@ const AdminPanel: React.FC = () => {
       case "pending":    return <PendingRequests />;
       case "history":    return <BorrowHistory />;
       case "fines":      return <FinesManagement />;
-      case "settings":   return <LibrarySettings />;
+      case "settings":   return <SettingsPage />;
       case "deleted":    return <DeletedRecords />;
       case "audit":      return <AuditLogViewer />;
       default:           return null;

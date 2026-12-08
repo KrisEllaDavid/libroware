@@ -66,6 +66,10 @@ export const loginPerAddress = new AttemptCounter(100, FIFTEEN_MINUTES);
 /** Account creations from one address. */
 export const signupPerAddress = new AttemptCounter(20, FIFTEEN_MINUTES);
 
+/** Setup-code guesses from one address. The code has 32^8 values; ten tries a
+ *  quarter of an hour keeps guessing it hopeless. */
+export const setupPerAddress = new AttemptCounter(10, FIFTEEN_MINUTES);
+
 export function tooManyAttempts(): GraphQLError {
   return new GraphQLError("Too many attempts, please try again later.", {
     extensions: { code: "TOO_MANY_REQUESTS" },

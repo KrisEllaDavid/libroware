@@ -1,8 +1,8 @@
-import React, { createContext, useCallback, useContext, useMemo } from 'react';
-import { useMutation, useQuery } from '@apollo/client';
+import React, { createContext, useCallback, useContext, useEffect, useMemo } from 'react';
+import { type ApolloCache, useMutation, useQuery } from '@apollo/client';
 import { useTranslation } from 'react-i18next';
 import { GET_INSTITUTION } from '../graphql/queries';
-import { UPDATE_LIBRARY_RULES } from '../graphql/mutations';
+import { UPDATE_INSTITUTION_PROFILE, UPDATE_LIBRARY_RULES } from '../graphql/mutations';
 import type { Institution } from '../types';
 
 interface InstitutionContextValue {
@@ -33,6 +33,14 @@ export const InstitutionProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const institution = data?.institution ?? null;
   const currency = institution?.currency ?? 'XAF';
 
+  // Until someone picks a language themselves, the institution's applies.
+  const defaultLanguage = institution?.defaultLanguage;
+  useEffect(() => {
+    if (defaultLanguage && !localStorage.getItem('libroware_lang') && i18n.language !== defaultLanguage) {
+      i18n.changeLanguage(defaultLanguage);
+    }
+  }, [defaultLanguage, i18n]);
+
   const formatter = useMemo(() => {
     try {
       return new Intl.NumberFormat(i18n.language, { style: 'currency', currency });
@@ -57,13 +65,26 @@ export const InstitutionProvider: React.FC<{ children: React.ReactNode }> = ({ c
 export const useInstitution = () => useContext(InstitutionContext);
 
 /**
- * Saves the library rules. The Institution type has no id for Apollo to
- * normalise on, so the result is written back over the cached settings here.
+ * The Institution type has no id for Apollo to normalise on, so whatever a
+ * mutation returns is written back over the cached settings by hand.
  */
+export function rememberInstitution(cache: ApolloCache<unknown>, institution: Institution | undefined) {
+  if (institution) cache.writeQuery({ query: GET_INSTITUTION, data: { institution } });
+}
+
+// These reject when the API refuses (errorPolicy "none"), unlike the app-wide
+// default of "all", so callers can await them in a try/catch.
+
 export function useUpdateLibraryRules() {
   return useMutation<{ updateLibraryRules: Institution }>(UPDATE_LIBRARY_RULES, {
-    update(cache, { data }) {
-      if (data) cache.writeQuery({ query: GET_INSTITUTION, data: { institution: data.updateLibraryRules } });
-    },
+    errorPolicy: 'none',
+    update: (cache, { data }) => rememberInstitution(cache, data?.updateLibraryRules),
+  });
+}
+
+export function useUpdateInstitutionProfile() {
+  return useMutation<{ updateInstitutionProfile: Institution }>(UPDATE_INSTITUTION_PROFILE, {
+    errorPolicy: 'none',
+    update: (cache, { data }) => rememberInstitution(cache, data?.updateInstitutionProfile),
   });
 }

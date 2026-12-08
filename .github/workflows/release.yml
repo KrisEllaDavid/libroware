@@ -48,12 +48,19 @@ jobs:
           tar -xzf "/tmp/check/libroware-$LIBROWARE_VERSION-offline.tar.gz" -C /tmp/check
           sudo "/tmp/check/libroware-$LIBROWARE_VERSION/deploy/install.sh" --yes \
             --server-name localhost --tls self-signed \
-            --install-dir /opt/libroware --data-dir /srv/libroware \
-            --admin-email ci@example.org
+            --install-dir /opt/libroware --data-dir /srv/libroware
           curl -fsSk https://localhost/health
           curl -fsSk https://localhost/ | grep -q '<div id="root">'
-          curl -fsSk -X POST -H 'Content-Type: application/json' -H 'Origin: https://localhost' \
-            -d '{"query":"{ __typename }"}' https://localhost/api/graphql | grep -q Query
+          gql() {
+            curl -fsSk -X POST -H 'Content-Type: application/json' -H 'Origin: https://localhost' \
+              -d "$1" https://localhost/api/graphql
+          }
+          gql '{"query":"{ __typename }"}' | grep -q Query
+          # A fresh install waits for the setup wizard, which takes the code the installer printed.
+          gql '{"query":"{ setupStatus { configured needsAdmin } }"}' | grep -q '"configured":false,"needsAdmin":true'
+          code=$(sudo sed -n 's/^SETUP_CODE=//p' /opt/libroware/.env)
+          gql '{"query":"mutation($c: String!) { verifySetupCode(code: $c) }","variables":{"c":"'"$code"'"}}' \
+            | grep -q '"verifySetupCode":true'
           sudo /opt/libroware/deploy/backup.sh
           rm -rf /tmp/check
 

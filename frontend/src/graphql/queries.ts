@@ -96,6 +96,12 @@ export const GET_INSTITUTION = gql`
   ${INSTITUTION_FIELDS}
 `;
 
+export const GET_SETUP_STATUS = gql`
+  query GetSetupStatus {
+    setupStatus { configured needsAdmin }
+  }
+`;
+
 // Reservation Queries
 export const GET_USER_RESERVATIONS = gql`
   query GetUserReservations($userId: ID!, $skip: Int, $take: Int) {

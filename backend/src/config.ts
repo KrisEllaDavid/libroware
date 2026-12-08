@@ -33,6 +33,12 @@ export interface Config {
   allowedOrigins: string[];
   /** Where uploaded files live. A bind-mounted host folder in the appliance. */
   storageRoot: string;
+  /**
+   * The one-time code the setup wizard asks for before it creates the first
+   * administrator, so nobody else on the LAN can claim a fresh install.
+   * Normalised to upper case without separators; null when not set.
+   */
+  setupCode: string | null;
   notificationCron: string;
   /** Null disables email entirely, which is normal on an isolated LAN. */
   smtp: SmtpConfig | null;
@@ -64,6 +70,12 @@ function readJwtSecret(env: Env): string {
     }
   }
   return secret;
+}
+
+/** "abcd-2345" and "ABCD 2345" are the same code. */
+export function normaliseSetupCode(code: string | null | undefined): string | null {
+  const clean = (code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return clean || null;
 }
 
 function readInt(key: string, fallback: number): number {
@@ -99,6 +111,7 @@ function load(): Config {
       .map((o) => o.trim())
       .filter(Boolean),
     storageRoot: process.env.STORAGE_ROOT || "./data",
+    setupCode: normaliseSetupCode(process.env.SETUP_CODE),
     notificationCron: process.env.NOTIFICATION_CRON || "0 8 * * *",
     smtp: readSmtp(),
   };

@@ -35,14 +35,30 @@ sudo ./deploy/install.sh
 ```
 
 The installer asks for the server name, how to get the HTTPS certificate (see
-below), and where to keep the data. It then starts everything and creates the
-first administrator account; the password is shown once.
+below), and where to keep the data. It then starts everything and prints the
+address to open and a **setup code**.
+
+Open that address in a browser. The setup wizard asks for:
+- the setup code, so nobody else on the network can claim the server first;
+- the institution's name and colours;
+- the library rules: whether to charge late fines, and how long a reserved
+  copy is held;
+- the first administrator's account.
+
+Everything can be changed later under Admin → Settings. The code is also kept
+as `SETUP_CODE` in `/opt/libroware/.env`, and stops working once setup is done.
 
 For an unattended install, pass the answers as options (`--help` lists them):
 
 ```sh
-sudo ./deploy/install.sh --server-name library.univ-x.cm --tls letsencrypt \
-  --admin-email it@univ-x.cm --yes
+sudo ./deploy/install.sh --server-name library.univ-x.cm --tls letsencrypt --yes
+```
+
+Locked out, with every administrator account lost? Create one from the server:
+
+```sh
+cd /opt/libroware && sudo docker compose exec api node dist/scripts/create-user.js \
+  --role ADMIN --email it@univ-x.cm --firstName IT --lastName Admin
 ```
 
 ## Where things are

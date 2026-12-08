@@ -149,6 +149,17 @@ async function main() {
     gql(`mutation U($i: LibraryRulesInput!) { updateLibraryRules(input: $i) { finesEnabled fineRatePerDay } }`, { i: input }, token);
   created.restoreRules = () => setRules({ finesEnabled: original.finesEnabled, fineRatePerDay: original.fineRatePerDay });
 
+  const status = await gql(`{ setupStatus { configured needsAdmin } }`);
+  check("setup status is readable signed out", typeof status.data?.setupStatus?.configured === "boolean", JSON.stringify(status));
+  const memberSetup = await gql(
+    `mutation C($i: CompleteSetupInput!) { completeSetup(input: $i) { institution { name } } }`,
+    { i: { profile: { name: "Hijacked" }, rules: {} } },
+    s1.token,
+  );
+  check("a member cannot run the setup wizard", code(memberSetup) === "FORBIDDEN", JSON.stringify(memberSetup));
+  const memberProfile = await gql(`mutation { updateInstitutionProfile(input: { name: "Hijacked" }) { name } }`, {}, s1.token);
+  check("a member cannot rename the institution", code(memberProfile) === "FORBIDDEN", JSON.stringify(memberProfile));
+
   const memberRules = await setRules({ finesEnabled: true }, s1.token);
   check("a member cannot change the library rules", code(memberRules) === "FORBIDDEN", JSON.stringify(memberRules));
   const badRate = await setRules({ fineRatePerDay: -5 });

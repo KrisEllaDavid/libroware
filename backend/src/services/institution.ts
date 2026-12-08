@@ -26,6 +26,11 @@ export async function getInstitution(prisma: DbTx): Promise<Institution> {
   return cached;
 }
 
+/** Drops the cached row, after a write made outside updateInstitution (a transaction). */
+export function forgetInstitution(): void {
+  cached = null;
+}
+
 export async function updateInstitution(
   prisma: DbTx,
   data: Prisma.InstitutionUpdateInput,

@@ -9,7 +9,7 @@ import { Alert, Button, Icon, Input, LibraryScene } from './ui';
 
 const LoginPage: React.FC = () => {
   const { t, i18n } = useTranslation();
-  const { finesEnabled } = useInstitution();
+  const { institution, finesEnabled } = useInstitution();
   const [redirectTo, setRedirectTo] = useState<string | null>(null);
   const { login } = useAuth();
   const [email, setEmail] = useState('');
@@ -99,6 +99,14 @@ const LoginPage: React.FC = () => {
             </p>
 
             <form className="mt-8 space-y-5" onSubmit={handleLogin} noValidate>
+              {institution && !institution.configured && (
+                <Alert tone="info">
+                  {t(
+                    'wizard.signInToFinish',
+                    'This server was updated and needs a few details about your institution. Sign in as an administrator to finish setting it up.'
+                  )}
+                </Alert>
+              )}
               {error && <Alert tone="danger">{error}</Alert>}
 
               <Input

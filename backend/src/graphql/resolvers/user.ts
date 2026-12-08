@@ -19,7 +19,7 @@ import {
   userError,
 } from "../context.js";
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
 
 interface UserCreateInput {
@@ -43,7 +43,7 @@ interface UserUpdateInput {
   requiresPasswordChange?: boolean | null;
 }
 
-function checkPassword(password: string | null | undefined): asserts password is string {
+export function checkPassword(password: string | null | undefined): asserts password is string {
   if (!password || password.length < MIN_PASSWORD) {
     throw userError(`Password must be at least ${MIN_PASSWORD} characters`);
   }
@@ -62,7 +62,7 @@ function userSearch(search: string | null | undefined): Prisma.UserWhereInput {
   };
 }
 
-function startSession(ctx: Ctx, user: User) {
+export function startSession(ctx: Ctx, user: User) {
   const token = signSessionToken(user);
   setAuthCookie(ctx.res, token);
   return { token, user };

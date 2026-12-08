@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
+import { useQuery } from "@apollo/client";
 import AdminPanel from "./components/AdminPanel";
 import LoginPage from "./components/LoginPage";
 import UserProfile from "./components/UserProfile";
@@ -17,7 +18,9 @@ import AboutPage from "./components/AboutPage";
 import ElectronSettings from "./components/ElectronSettings";
 import OfflineBanner from "./components/common/OfflineBanner";
 import { NetworkProvider } from "./context/NetworkContext";
-import { InstitutionProvider } from "./context/InstitutionContext";
+import { InstitutionProvider, useInstitution } from "./context/InstitutionContext";
+import SetupWizard from "./components/setup/SetupWizard";
+import { GET_SETUP_STATUS } from "./graphql/queries";
 import NotificationsPage from "./components/NotificationsPage";
 
 // Electron: listen for navigate events from main process (e.g. open Settings)
@@ -38,8 +41,20 @@ let _splashDone = false;
 // Component that conditionally renders based on auth state
 const AppContent: React.FC = () => {
   const { isAuthenticated, user, isAdmin, isLibrarian } = useAuth();
+  const { institution } = useInstitution();
   const [showSplash, setShowSplash] = useState(!_splashDone);
   useElectronNav();
+
+  // Until the institution is set up, the wizard replaces the app: for anyone
+  // on a fresh install (it asks for the setup code), and for administrators
+  // on an install upgraded from a version without it.
+  const unconfigured = institution !== null && !institution.configured;
+  const { data: setupData } = useQuery<{ setupStatus: { configured: boolean; needsAdmin: boolean } }>(
+    GET_SETUP_STATUS,
+    { skip: !unconfigured, fetchPolicy: "network-only" }
+  );
+  const needsAdmin = setupData?.setupStatus.needsAdmin ?? false;
+  const showSetup = unconfigured && !!setupData && (needsAdmin || (isAuthenticated && isAdmin()));
 
   const handleSplashFinish = useCallback(() => {
     _splashDone = true;
@@ -49,6 +64,8 @@ const AppContent: React.FC = () => {
   if (showSplash) {
     return <SplashScreen onFinish={handleSplashFinish} duration={5000} />;
   }
+
+  if (showSetup) return <SetupWizard needsAdmin={needsAdmin} />;
 
   const defaultPath = isAdmin()
     ? "/admin?tab=users"
