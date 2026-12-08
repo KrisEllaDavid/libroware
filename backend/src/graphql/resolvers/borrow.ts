@@ -1,5 +1,5 @@
 import type { Book, Borrow, BorrowStatus, Fine, Prisma, User } from "@prisma/client";
-import type { Db } from "../../db.js";
+import type { Db, DbTx } from "../../db.js";
 import {
   type Ctx,
   type Page,
@@ -32,6 +32,17 @@ interface BorrowUpdateInput {
   returnedAt?: string | null;
   status?: BorrowStatus | null;
   dueDate?: string | null;
+}
+
+/**
+ * Reads a loan with its row locked until the transaction ends. Two requests on
+ * the same loan (a double tap, an offline replay, two librarians) then take
+ * turns, and the second sees what the first did instead of putting the same
+ * copy back on the shelf twice.
+ */
+async function lockBorrow(tx: DbTx, id: string) {
+  await tx.$queryRaw`SELECT 1 FROM "Borrow" WHERE "id" = ${id} FOR UPDATE`;
+  return tx.borrow.findUnique({ where: { id }, include: { book: true } });
 }
 
 /** Flips loans past their due date from BORROWED to OVERDUE (never touches pending requests). */
@@ -206,34 +217,36 @@ export const borrowResolvers = {
 
     approveBorrow: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
       requireStaff(ctx);
-      const borrow = await ctx.prisma.borrow.findUnique({ where: { id }, include: { book: true } });
-      if (!borrow) throw userError("Borrow request not found");
-      if (borrow.status !== "PENDING_APPROVAL") throw userError("Borrow is not pending approval");
+      return ctx.prisma.$transaction(async (tx) => {
+        const borrow = await lockBorrow(tx, id);
+        if (!borrow) throw userError("Borrow request not found");
+        if (borrow.status !== "PENDING_APPROVAL") throw userError("Borrow is not pending approval");
 
-      const updated = await ctx.prisma.borrow.update({
-        where: { id },
-        data: { status: "BORROWED" },
-        include: { user: true, book: true },
-      });
+        const updated = await tx.borrow.update({
+          where: { id },
+          data: { status: "BORROWED" },
+          include: { user: true, book: true },
+        });
 
-      await createNotification(ctx.prisma, {
-        userId: borrow.userId,
-        type: "BORROW_APPROVED",
-        title: "Borrow Request Approved",
-        message: `Your request to borrow "${borrow.book.title}" has been approved. Due date: ${borrow.dueDate.toLocaleDateString()}.`,
-        link: "/dashboard",
-        data: { borrowId: borrow.id, bookTitle: borrow.book.title },
+        await createNotification(tx, {
+          userId: borrow.userId,
+          type: "BORROW_APPROVED",
+          title: "Borrow Request Approved",
+          message: `Your request to borrow "${borrow.book.title}" has been approved. Due date: ${borrow.dueDate.toLocaleDateString()}.`,
+          link: "/dashboard",
+          data: { borrowId: borrow.id, bookTitle: borrow.book.title },
+        });
+        return updated;
       });
-      return updated;
     },
 
     rejectBorrow: async (_: unknown, { id, reason }: { id: string; reason?: string | null }, ctx: Ctx) => {
       requireStaff(ctx);
-      const borrow = await ctx.prisma.borrow.findUnique({ where: { id }, include: { book: true } });
-      if (!borrow) throw userError("Borrow request not found");
-      if (borrow.status !== "PENDING_APPROVAL") throw userError("Borrow is not pending approval");
-
       await ctx.prisma.$transaction(async (tx) => {
+        const borrow = await lockBorrow(tx, id);
+        if (!borrow) throw userError("Borrow request not found");
+        if (borrow.status !== "PENDING_APPROVAL") throw userError("Borrow is not pending approval");
+
         await tx.book.update({ where: { id: borrow.bookId }, data: { available: { increment: 1 } } });
         await tx.borrow.delete({ where: { id } });
         await createNotification(tx, {
@@ -250,12 +263,12 @@ export const borrowResolvers = {
 
     cancelBorrowRequest: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
       const { userId } = requireUser(ctx);
-      const borrow = await ctx.prisma.borrow.findUnique({ where: { id } });
-      if (!borrow) throw userError("Borrow request not found");
-      if (borrow.status !== "PENDING_APPROVAL") throw userError("Can only cancel pending requests");
-      if (borrow.userId !== userId) throw forbidden();
-
       await ctx.prisma.$transaction(async (tx) => {
+        const borrow = await lockBorrow(tx, id);
+        if (!borrow) throw userError("Borrow request not found");
+        if (borrow.status !== "PENDING_APPROVAL") throw userError("Can only cancel pending requests");
+        if (borrow.userId !== userId) throw forbidden();
+
         await tx.book.update({ where: { id: borrow.bookId }, data: { available: { increment: 1 } } });
         await tx.borrow.delete({ where: { id } });
       });
@@ -264,17 +277,17 @@ export const borrowResolvers = {
 
     returnBook: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
       requireUser(ctx);
-      const borrow = await ctx.prisma.borrow.findUnique({ where: { id }, include: { book: true } });
-      if (!borrow) throw userError("Borrow record not found");
-      if (borrow.status === "RETURNED") throw userError("Book is already returned");
-      if (borrow.status === "PENDING_APPROVAL") {
-        throw userError("Cannot return a book that is pending approval");
-      }
-      requireSelfOrStaff(ctx, borrow.userId);
-
       const returnedAt = new Date();
 
       return ctx.prisma.$transaction(async (tx) => {
+        const borrow = await lockBorrow(tx, id);
+        if (!borrow) throw userError("Borrow record not found");
+        if (borrow.status === "RETURNED") throw userError("Book is already returned");
+        if (borrow.status === "PENDING_APPROVAL") {
+          throw userError("Cannot return a book that is pending approval");
+        }
+        requireSelfOrStaff(ctx, borrow.userId);
+
         await tx.book.update({ where: { id: borrow.bookId }, data: { available: { increment: 1 } } });
 
         const updated = await tx.borrow.update({

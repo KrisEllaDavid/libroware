@@ -207,6 +207,19 @@ async function main() {
   const wins = race.filter((r) => r.data).length;
   const book = await prisma.book.findUnique({ where: { id: bookId } });
   check("only one of two simultaneous checkouts gets the last copy", wins === 1 && book.available === 0, JSON.stringify({ wins, available: book.available }));
+
+  // ── The same loan returned twice at once (double tap, offline replay) ────
+  const raceLoan = race.find((r) => r.data)?.data.createBorrow.id;
+  const returns = await Promise.all(
+    [1, 2].map(() => gql(`mutation R($id: ID!) { returnBook(id: $id) { id } }`, { id: raceLoan }, admin.token)),
+  );
+  const returned = returns.filter((r) => r.data).length;
+  const after = await prisma.book.findUnique({ where: { id: bookId } });
+  check(
+    "returning one loan twice at once puts one copy back",
+    returned === 1 && after.available === 1 && returns.some((r) => message(r) === "Book is already returned"),
+    JSON.stringify({ returned, available: after.available, errors: returns.map(message) }),
+  );
 }
 
 async function cleanup() {
