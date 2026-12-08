@@ -1,0 +1,89 @@
+# Builds a release of the appliance: pushes the api and web images to GHCR and
+# attaches the install bundles (online and offline) to a GitHub release.
+#
+# Runs on a version tag (git tag v3.0.0 && git push origin v3.0.0), or by hand
+# from the Actions tab with a version number.
+
+name: Release appliance
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, without the v (e.g. 3.0.0)"
+        required: true
+
+permissions:
+  contents: write   # create the release
+  packages: write   # push to ghcr.io
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version and registry
+        run: |
+          version="${{ inputs.version }}"
+          [ -n "$version" ] || version="${GITHUB_REF_NAME#v}"
+          echo "LIBROWARE_VERSION=$version" >> "$GITHUB_ENV"
+          # GHCR wants the owner in lower case.
+          echo "LIBROWARE_REGISTRY=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+
+      - name: Build images
+        env:
+          POSTGRES_PASSWORD: ci
+          JWT_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
+        run: docker compose -f docker-compose.yml -f docker-compose.build.yml build
+
+      # Install the bundle on this runner exactly as a school would (offline
+      # path, self-signed certificate) and check the app answers through nginx,
+      # before anything is published.
+      - name: Install and check the appliance
+        run: |
+          ./deploy/bundle.sh "$LIBROWARE_VERSION" --offline --registry "$LIBROWARE_REGISTRY" --out /tmp/check
+          tar -xzf "/tmp/check/libroware-$LIBROWARE_VERSION-offline.tar.gz" -C /tmp/check
+          sudo "/tmp/check/libroware-$LIBROWARE_VERSION/deploy/install.sh" --yes \
+            --server-name localhost --tls self-signed \
+            --install-dir /opt/libroware --data-dir /srv/libroware \
+            --admin-email ci@example.org
+          curl -fsSk https://localhost/health
+          curl -fsSk https://localhost/ | grep -q '<div id="root">'
+          curl -fsSk -X POST -H 'Content-Type: application/json' -H 'Origin: https://localhost' \
+            -d '{"query":"{ __typename }"}' https://localhost/api/graphql | grep -q Query
+          sudo /opt/libroware/deploy/backup.sh
+          rm -rf /tmp/check
+
+      - name: Show logs on failure
+        if: failure()
+        run: cd /opt/libroware && sudo docker compose logs --tail 100
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push images
+        env:
+          POSTGRES_PASSWORD: ci
+          JWT_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
+        run: docker compose -f docker-compose.yml -f docker-compose.build.yml push api web
+
+      - name: Bundles
+        run: |
+          ./deploy/bundle.sh "$LIBROWARE_VERSION" --registry "$LIBROWARE_REGISTRY" --out dist
+          ./deploy/bundle.sh "$LIBROWARE_VERSION" --offline --registry "$LIBROWARE_REGISTRY" --out dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.LIBROWARE_VERSION }}
+          name: Libroware ${{ env.LIBROWARE_VERSION }}
+          files: dist/*.tar.gz
+          body: |
+            Install or update on your server: see deploy/README.md.
+            - `libroware-${{ env.LIBROWARE_VERSION }}-offline.tar.gz`: everything included, no internet needed.
+            - `libroware-${{ env.LIBROWARE_VERSION }}.tar.gz`: downloads the images from ghcr.io during install.

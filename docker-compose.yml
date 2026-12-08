@@ -1,65 +1,144 @@
-version: "3.8"
+# Libroware appliance: the whole library system on one Linux VM.
+#
+# Installed by deploy/install.sh, which writes the settings into .env next to
+# this file. Day to day, from the install folder (default /opt/libroware):
+#
+#   docker compose ps                 what is running
+#   docker compose logs -f api        follow the API's log
+#   deploy/backup.sh | restore.sh | update.sh | cert.sh
+#
+# Everything worth backing up lives under DATA_DIR (default /srv/libroware),
+# so the datacenter can put that one folder on SAN or NFS:
+#
+#   db/        PostgreSQL data
+#   storage/   uploaded files (covers, logos, e-books)
+#   backups/   nightly backups (a database dump plus an archive of storage/)
+#   certs/     the HTTPS certificate served by the web container
+#   acme/      Let's Encrypt account and renewal state
+
+name: libroware
+
+x-logging: &logging
+  # Nothing here is watched by hand: cap the logs so they cannot fill the disk.
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
 
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: libroware-postgres
+  db:
+    image: postgres:17-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: libroware
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: libroware
+      # ICU collation: French titles sort as a reader expects (É with E, not
+      # after Z), identically on every server whatever its OS locale.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale-provider=icu --icu-locale=und"
+      TZ: ${TZ:-UTC}
     volumes:
-      - postgres-data:/var/lib/postgresql/data
-    ports:
-      - "5433:5432"
-    networks:
-      - libroware-network
+      - ${DATA_DIR:-/srv/libroware}/db:/var/lib/postgresql/data
+    # Not published: only the API and the backup job talk to the database.
+    networks: [internal]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
-      interval: 10s
+      # The API waits on this, so its migrations never race a starting server.
+      test: ["CMD-SHELL", "pg_isready -U libroware -d libroware"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 12
+      start_period: 10s
+    logging: *logging
 
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: libroware-backend
+  api:
+    image: ${LIBROWARE_REGISTRY:-ghcr.io/kriselladavid}/libroware-api:${LIBROWARE_VERSION:?LIBROWARE_VERSION must be set in .env}
     restart: unless-stopped
     depends_on:
-      postgres:
+      db:
         condition: service_healthy
     environment:
-      - DATABASE_URL=${DATABASE_URL}
-      - PORT=5000
-      - NODE_ENV=${NODE_ENV:-production}
-      - JWT_SECRET=${JWT_SECRET:-libroware-jwt-secret-key}
-      - CLOUDINARY_URL=${CLOUDINARY_URL}
-      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS}
-    ports:
-      - "5000:5000"
-    networks:
-      - libroware-network
-    command: >
-      sh -c "npx prisma migrate deploy && npm start"
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_URL: "postgresql://libroware:${POSTGRES_PASSWORD}@db:5432/libroware?schema=public"
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      # False only with TLS_MODE=off, where the browser would refuse a Secure cookie.
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      # Pages served by the web container need no entry here, under any name or address.
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      STORAGE_ROOT: /app/data
+      # One-time code the setup wizard asks for, so nobody else on the LAN can
+      # claim a fresh install first.
+      SETUP_CODE: ${SETUP_CODE:-}
+      FINE_RATE_PER_DAY: ${FINE_RATE_PER_DAY:-100}
+      NOTIFICATION_CRON: ${NOTIFICATION_CRON:-0 8 * * *}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      CLOUDINARY_URL: ${CLOUDINARY_URL:-}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ${DATA_DIR:-/srv/libroware}/storage:/app/data
+    networks: [internal]
+    logging: *logging
 
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-    container_name: libroware-frontend
+  web:
+    image: ${LIBROWARE_REGISTRY:-ghcr.io/kriselladavid}/libroware-web:${LIBROWARE_VERSION:?LIBROWARE_VERSION must be set in .env}
     restart: unless-stopped
     depends_on:
-      - backend
+      api:
+        condition: service_healthy
+    environment:
+      TLS_MODE: ${TLS_MODE:-self-signed}
+      SERVER_NAME: ${SERVER_NAME:-localhost}
+      # The port browsers use for HTTPS, for the redirect from port 80.
+      HTTPS_PORT: ${HTTPS_PORT:-443}
     ports:
-      - "3030:80"
-    networks:
-      - libroware-network
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ${DATA_DIR:-/srv/libroware}/certs:/etc/libroware/certs
+    networks: [internal]
+    logging: *logging
+
+  backup:
+    # The database image, so pg_dump always matches the server's version.
+    image: postgres:17-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/usr/local/bin/libroware-backup.sh"]
+    command: ["schedule"]
+    environment:
+      PGHOST: db
+      PGUSER: libroware
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: libroware
+      BACKUP_TIME: ${BACKUP_TIME:-02:30}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      LIBROWARE_VERSION: ${LIBROWARE_VERSION}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./deploy/backup/libroware-backup.sh:/usr/local/bin/libroware-backup.sh:ro
+      - ${DATA_DIR:-/srv/libroware}/backups:/backups
+      - ${DATA_DIR:-/srv/libroware}/storage:/storage:ro
+    networks: [internal]
+    logging: *logging
+
+  # Renews the Let's Encrypt certificate (TLS_MODE=letsencrypt). Started only
+  # with that profile, which install.sh / cert.sh put in COMPOSE_PROFILES.
+  acme:
+    image: neilpang/acme.sh:3.1.2
+    profiles: [letsencrypt]
+    restart: unless-stopped
+    command: daemon
+    volumes:
+      - ${DATA_DIR:-/srv/libroware}/acme:/acme.sh
+      - ${DATA_DIR:-/srv/libroware}/certs:/certs
+    logging: *logging
 
 networks:
-  libroware-network:
+  internal:
     driver: bridge
-
-volumes:
-  postgres-data:

@@ -42,7 +42,7 @@ This document tracks all proposed enhancements to the Libroware system, grouped 
 **Rationale:** Storing JWT in `localStorage` exposes tokens to XSS attacks. Any injected script can exfiltrate the token.
 **Implemented as:** `cookie-parser` middleware + `res` passed through Apollo context. `login`/`signup` resolvers call `setAuthCookie(res, token)` setting `httpOnly; SameSite=Strict` (add `COOKIE_SECURE=true` to `.env` when HTTPS is configured). Backend token extraction checks cookie first, then `Authorization: Bearer` header. `logout` GraphQL mutation clears the cookie. `AuthContext.tsx`: web login no longer stores the raw token in `localStorage` (only the user JSON); Electron/Capacitor continue using the bearer-token flow via `localStorage` since `SameSite=Strict` blocks cross-scheme cookie delivery from `libroware://` / `capacitor://`. Apollo `clearStore()` fires on logout to purge cached user data.
 **CSRF:** `SameSite=Strict` prevents cross-site request forgery without a separate CSRF token — a cross-origin form POST from an attacker's page cannot include the cookie.
-**Activation checklist (HTTPS):** Set `COOKIE_SECURE=true` in `.env` and configure TLS (see SERVER_CONFIG.md §7).
+**Activation checklist (HTTPS):** done by the appliance: `deploy/install.sh` sets `COOKIE_SECURE=true` whenever HTTPS is on (see deploy/README.md).
 
 ---
 

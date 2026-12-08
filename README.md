@@ -1,6 +1,17 @@
-# LibroWare - Library Management System - (For deployment)
+# LibroWare - Library Management System
 
 LibroWare is a modern library management system built with React, TypeScript, Node.js, Apollo GraphQL, and PostgreSQL. It allows libraries to manage books, users, borrowing, and more through an intuitive interface.
+
+## Installing it at an institution
+
+LibroWare runs on one Linux VM in the institution's datacenter and is used as a web
+app across the school network. Installing, HTTPS, backups and updates:
+[deploy/README.md](deploy/README.md).
+
+Pushing a `v*` tag builds a release (`.github/workflows/release.yml`): images on
+ghcr.io and install bundles, including an offline one, on the GitHub release.
+To try the appliance from a checkout on a Linux machine:
+`sudo ./deploy/install.sh --build`.
 
 ## Project Structure
 

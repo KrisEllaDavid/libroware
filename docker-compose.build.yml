@@ -1,0 +1,14 @@
+# Builds the api and web images from this checkout instead of pulling them.
+# Used by CI to make release images, and to try the appliance from source:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml build
+#
+# (deploy/install.sh --build sets this up through COMPOSE_FILE in .env.)
+
+services:
+  api:
+    build:
+      context: ./backend
+  web:
+    build:
+      context: ./frontend

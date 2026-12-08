@@ -1,9 +1,9 @@
+# Only what the Dockerfile copies matters; keep the build context small.
 node_modules
-npm-debug.log
 dist
-.git
-.gitignore
+release
+electron
+assets
 .env
 .env.*
-!.env.production
-*.md
+*.log

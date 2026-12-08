@@ -1,0 +1,7 @@
+# These run on Linux (on the server and inside containers). A Windows checkout
+# must not turn them into CRLF, or "#!/bin/sh\r" fails with "not found".
+*.sh                 text eol=lf
+deploy/**            text eol=lf
+frontend/nginx/**    text eol=lf
+docker-compose*.yml  text eol=lf
+.env.example         text eol=lf
