@@ -1,0 +1,431 @@
+/**
+ * GraphQL schema. Kept as a TypeScript module so the compiled build carries it
+ * (tsc does not copy .graphql files into dist/).
+ */
+
+export const typeDefs = /* GraphQL */ `#graphql
+"An ISO-8601 date-time string."
+scalar DateTime
+
+type User {
+  id: ID!
+  email: String!
+  firstName: String!
+  lastName: String!
+  role: Role!
+  profilePicture: String
+  requiresPasswordChange: Boolean
+  borrowedBooks: [Borrow!]!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+  deletedAt: DateTime
+  activeBorrowCount: Int!
+  overdueBorrowCount: Int!
+  outstandingFines: Float!
+}
+
+enum Role {
+  USER
+  LIBRARIAN
+  ADMIN
+}
+
+type Book {
+  id: ID!
+  title: String!
+  isbn: String!
+  description: String
+  publishedAt: DateTime!
+  coverImage: String
+  pageCount: Int!
+  quantity: Int!
+  available: Int!
+  authors: [Author!]!
+  categories: [Category!]!
+  borrows: [Borrow!]!
+  reviews: [Review!]!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+  deletedAt: DateTime
+}
+
+type Author {
+  id: ID!
+  name: String!
+  books: [Book!]!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type Category {
+  id: ID!
+  name: String!
+  description: String
+  books: [Book!]!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type Borrow {
+  id: ID!
+  user: User!
+  book: Book!
+  borrowedAt: DateTime!
+  dueDate: DateTime!
+  returnedAt: DateTime
+  status: BorrowStatus!
+  note: String
+  fine: Fine
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+enum BorrowStatus {
+  PENDING_APPROVAL
+  BORROWED
+  RETURNED
+  OVERDUE
+}
+
+enum NotificationType {
+  BORROW_REQUEST
+  BORROW_APPROVED
+  BORROW_REJECTED
+  OVERDUE_REMINDER
+  RESERVATION_READY
+  FINE_ISSUED
+}
+
+type Notification {
+  id:        ID!
+  userId:    ID!
+  type:      NotificationType!
+  title:     String!
+  message:   String!
+  read:      Boolean!
+  link:      String
+  createdAt: DateTime!
+}
+
+type Fine {
+  id: ID!
+  borrowId: ID!
+  userId: ID!
+  amount: Float!
+  dailyRate: Float!
+  daysOverdue: Int!
+  waived: Boolean!
+  waivedAt: DateTime
+  paidAt: DateTime
+  borrow: Borrow!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type Reservation {
+  id: ID!
+  user: User!
+  book: Book!
+  status: ReservationStatus!
+  expiresAt: DateTime!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+enum ReservationStatus {
+  PENDING
+  FULFILLED
+  CANCELLED
+  EXPIRED
+}
+
+type Review {
+  id: ID!
+  book: Book!
+  userEmail: String!
+  userName: String!
+  rating: Int!
+  comment: String
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type DashboardStats {
+  totalBooks:        Int!
+  availableBooks:    Int!
+  borrowedBooks:     Int!
+  overdueBooks:      Int!
+  totalUsers:        Int!
+  activeUsers:       Int!
+  totalBorrows:      Int!
+  borrowsThisMonth:  Int!
+  totalReservations: Int!
+  outstandingFines:  Float!
+  collectedFines:    Float!
+  waivedFines:       Float!
+}
+
+type MonthPoint {
+  month:   String!
+  borrows: Int!
+  returns: Int!
+}
+
+type BookBorrowStat {
+  bookId: ID!
+  title:  String!
+  count:  Int!
+}
+
+type CategoryBorrowStat {
+  category: String!
+  count:    Int!
+}
+
+input UserCreateInput {
+  email: String!
+  password: String!
+  firstName: String!
+  lastName: String!
+  role: Role
+  profilePicture: String
+  requiresPasswordChange: Boolean
+}
+
+input UserUpdateInput {
+  email: String
+  password: String
+  "Required to change your own password, except for the forced change at first login."
+  currentPassword: String
+  firstName: String
+  lastName: String
+  role: Role
+  profilePicture: String
+  requiresPasswordChange: Boolean
+}
+
+input BookCreateInput {
+  title: String!
+  isbn: String!
+  description: String
+  publishedAt: String!
+  coverImage: String
+  pageCount: Int!
+  quantity: Int!
+  authorIds: [ID!]
+  categoryIds: [ID!]
+}
+
+input BookUpdateInput {
+  title: String
+  isbn: String
+  description: String
+  publishedAt: String
+  coverImage: String
+  pageCount: Int
+  quantity: Int
+  available: Int
+  authorIds: [ID!]
+  categoryIds: [ID!]
+}
+
+input AuthorCreateInput {
+  name: String!
+}
+
+input AuthorUpdateInput {
+  name: String
+}
+
+input CategoryCreateInput {
+  name: String!
+  description: String
+}
+
+input CategoryUpdateInput {
+  name: String
+  description: String
+}
+
+input BorrowCreateInput {
+  userId: ID!
+  bookId: ID!
+  dueDate: String!
+  note: String
+}
+
+input BorrowUpdateInput {
+  returnedAt: String
+  status: BorrowStatus
+  dueDate: String
+}
+
+input ReviewCreateInput {
+  bookId: ID!
+  rating: Int!
+  comment: String
+}
+
+input ReviewUpdateInput {
+  rating: Int
+  comment: String
+}
+
+input LoginInput {
+  email: String!
+  password: String!
+}
+
+type AuthPayload {
+  token: String!
+  user: User!
+}
+
+type Query {
+  # User queries
+  me: User
+  user(id: ID!): User
+  users(skip: Int, take: Int, search: String): [User!]!
+  usersCount(search: String): Int!
+
+  # Book queries
+  book(id: ID!): Book
+  bookByIsbn(isbn: String!): Book
+  books(skip: Int, take: Int, searchTitle: String): [Book!]!
+  booksCount(searchTitle: String): Int!
+  booksByAuthor(authorId: ID!, skip: Int, take: Int): [Book!]!
+  booksByCategory(categoryId: ID!, skip: Int, take: Int): [Book!]!
+
+  # Author queries
+  author(id: ID!): Author
+  authors(skip: Int, take: Int, searchName: String): [Author!]!
+
+  # Category queries
+  category(id: ID!): Category
+  categories(skip: Int, take: Int): [Category!]!
+
+  # Borrow queries
+  borrow(id: ID!): Borrow
+  borrows(skip: Int, take: Int, status: BorrowStatus): [Borrow!]!
+  borrowsCount(status: BorrowStatus): Int!
+  userBorrows(userId: ID!, status: BorrowStatus, skip: Int, take: Int): [Borrow!]!
+  overdueBorrows: [Borrow!]!
+
+  # Review queries
+  review(id: ID!): Review
+  bookReviews(bookId: ID!, skip: Int, take: Int): [Review!]!
+
+  # Deleted records (admin only)
+  deletedUsers(skip: Int, take: Int): [User!]!
+  deletedBooks(skip: Int, take: Int): [Book!]!
+
+  # Audit log (admin only)
+  auditLogs(skip: Int, take: Int, model: String, action: String, userId: ID): [AuditLog!]!
+  auditLogCount(model: String, action: String, userId: ID): Int!
+
+  # Analytics
+  dashboardStats: DashboardStats!
+  borrowTrends(months: Int): [MonthPoint!]!
+  topBorrowedBooks(take: Int): [BookBorrowStat!]!
+  categoryBorrowStats: [CategoryBorrowStat!]!
+
+  # Notification queries
+  notifications(skip: Int, take: Int, unreadOnly: Boolean): [Notification!]!
+  unreadNotificationsCount: Int!
+
+  # Fine queries
+  fine(borrowId: ID!): Fine
+  userFines(userId: ID!, skip: Int, take: Int): [Fine!]!
+  allFines(skip: Int, take: Int, waived: Boolean): [Fine!]!
+  fineRatePerDay: Float!
+
+  # Reservation queries
+  reservation(id: ID!): Reservation
+  userReservations(userId: ID!, skip: Int, take: Int): [Reservation!]!
+  bookReservations(bookId: ID!, skip: Int, take: Int): [Reservation!]!
+}
+
+type Mutation {
+  # Auth mutations
+  signup(input: UserCreateInput!): AuthPayload!
+  login(input: LoginInput!): AuthPayload!
+  logout: Boolean!
+
+  # User mutations
+  createUser(input: UserCreateInput!): User!
+  updateUser(id: ID!, input: UserUpdateInput!): User!
+  deleteUser(id: ID!): User!
+  uploadProfilePicture(userId: ID!, imageData: String!): UploadResponse!
+  uploadFile(file: String!, type: UploadType!, id: ID!): UploadResponse!
+
+  # Book mutations
+  createBook(input: BookCreateInput!): Book!
+  updateBook(id: ID!, input: BookUpdateInput!): Book!
+  deleteBook(id: ID!): Book!
+
+  # Author mutations
+  createAuthor(input: AuthorCreateInput!): Author!
+  updateAuthor(id: ID!, input: AuthorUpdateInput!): Author!
+  deleteAuthor(id: ID!): Author!
+
+  # Category mutations
+  createCategory(input: CategoryCreateInput!): Category!
+  updateCategory(id: ID!, input: CategoryUpdateInput!): Category!
+  deleteCategory(id: ID!): Category!
+
+  # Borrow mutations
+  createBorrow(input: BorrowCreateInput!): Borrow!
+  updateBorrow(id: ID!, input: BorrowUpdateInput!): Borrow!
+  returnBook(id: ID!): Borrow!
+  approveBorrow(id: ID!): Borrow!
+  rejectBorrow(id: ID!, reason: String): Boolean!
+  cancelBorrowRequest(id: ID!): Boolean!
+
+  # Notification mutations
+  markNotificationRead(id: ID!): Notification!
+  markAllNotificationsRead: Boolean!
+
+  # Review mutations
+  createReview(input: ReviewCreateInput!): Review!
+  updateReview(id: ID!, input: ReviewUpdateInput!): Review!
+  deleteReview(id: ID!): Review!
+
+  # Restore / hard-delete (admin only)
+  restoreUser(id: ID!): User!
+  hardDeleteUser(id: ID!): User!
+  restoreBook(id: ID!): Book!
+  hardDeleteBook(id: ID!): Book!
+
+  # Fine mutations
+  waiveFine(borrowId: ID!): Fine!
+  markFinePaid(borrowId: ID!): Fine!
+  setFineRate(ratePerDay: Float!): Boolean!
+
+  # Reservation mutations
+  createReservation(bookId: ID!): Reservation!
+  cancelReservation(id: ID!): Reservation!
+}
+
+type AuditLog {
+  id:        ID!
+  model:     String!
+  action:    String!
+  recordId:  String!
+  userId:    ID
+  user:      User
+  createdAt: DateTime!
+}
+
+type UploadResponse {
+  success: Boolean!
+  message: String!
+  url: String
+  user: User
+  book: Book
+}
+
+enum UploadType {
+  PROFILE_PICTURE
+  BOOK_COVER
+}
+`;

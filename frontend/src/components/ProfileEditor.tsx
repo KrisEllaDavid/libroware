@@ -108,7 +108,8 @@ const ProfileEditor: React.FC<ProfileEditorProps> = ({ onClose, onUpdate }) => {
 
       // Add password if changing
       if (isChangingPassword && currentPassword && newPassword) {
-        input.password = newPassword; // Backend will validate current password
+        input.password = newPassword;
+        input.currentPassword = currentPassword; // the server checks it before changing the password
       }
 
       // Update user profile information

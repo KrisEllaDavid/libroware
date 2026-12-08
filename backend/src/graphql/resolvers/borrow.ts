@@ -1,0 +1,335 @@
+import type { Book, Borrow, BorrowStatus, Fine, Prisma, User } from "@prisma/client";
+import type { Db } from "../../db.js";
+import {
+  type Ctx,
+  type Page,
+  forbidden,
+  isStaff,
+  page,
+  requireSelfOrStaff,
+  requireStaff,
+  requireUser,
+  userError,
+} from "../context.js";
+import { recordLateFine } from "./fine.js";
+import { createNotification, createNotificationsForStaff } from "./notification.js";
+
+const RESERVATION_PICKUP_HOURS = 48;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const withUserAndBook = { user: true, book: { include: { authors: true } } } as const;
+
+type BorrowParent = Borrow & { user?: User; book?: Book; fine?: Fine | null };
+
+interface BorrowCreateInput {
+  userId: string;
+  bookId: string;
+  dueDate: string;
+  note?: string | null;
+}
+
+interface BorrowUpdateInput {
+  returnedAt?: string | null;
+  status?: BorrowStatus | null;
+  dueDate?: string | null;
+}
+
+/** Flips loans past their due date from BORROWED to OVERDUE (never touches pending requests). */
+async function markOverdue(prisma: Db, where: Prisma.BorrowWhereInput = {}): Promise<void> {
+  await prisma.borrow.updateMany({
+    where: { ...where, status: "BORROWED", dueDate: { lt: new Date() } },
+    data: { status: "OVERDUE" },
+  });
+}
+
+function parseFutureDate(value: string, pastMessage: string): Date {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw userError("Invalid dueDate format");
+  if (date <= new Date()) throw userError(pastMessage);
+  return date;
+}
+
+export const borrowResolvers = {
+  Query: {
+    borrow: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
+      requireUser(ctx);
+      await markOverdue(ctx.prisma, { id });
+      const borrow = await ctx.prisma.borrow.findUnique({ where: { id }, include: withUserAndBook });
+      // Only the borrower or staff may see a loan: it carries the borrower's details.
+      if (borrow) requireSelfOrStaff(ctx, borrow.userId);
+      return borrow;
+    },
+
+    borrows: async (_: unknown, args: Page & { status?: BorrowStatus | null }, ctx: Ctx) => {
+      requireStaff(ctx);
+      await markOverdue(ctx.prisma);
+      return ctx.prisma.borrow.findMany({
+        where: args.status ? { status: args.status } : {},
+        ...page(args, 10),
+        orderBy: { borrowedAt: "desc" },
+        include: withUserAndBook,
+      });
+    },
+
+    userBorrows: async (
+      _: unknown,
+      args: Page & { userId: string; status?: BorrowStatus | null },
+      ctx: Ctx,
+    ) => {
+      requireSelfOrStaff(ctx, args.userId);
+      const { userId } = args;
+
+      // Loans about to turn overdue, so the borrower can be told once.
+      const turningOverdue = await ctx.prisma.borrow.findMany({
+        where: { userId, status: "BORROWED", dueDate: { lt: new Date() } },
+        include: { book: { select: { title: true } } },
+      });
+      await markOverdue(ctx.prisma, { userId });
+
+      if (turningOverdue.length > 0) {
+        const dayAgo = new Date(Date.now() - DAY_MS);
+        for (const b of turningOverdue) {
+          const alreadyNotified = await ctx.prisma.notification.findFirst({
+            where: {
+              userId,
+              type: "OVERDUE_REMINDER",
+              data: { path: ["borrowId"], equals: b.id },
+              createdAt: { gt: dayAgo },
+            },
+          });
+          if (!alreadyNotified) {
+            await createNotification(ctx.prisma, {
+              userId,
+              type: "OVERDUE_REMINDER",
+              title: "Book Overdue",
+              message: `Your borrowed book "${b.book.title}" is now overdue. Please return it as soon as possible.`,
+              link: "/dashboard",
+              data: { borrowId: b.id, bookTitle: b.book.title },
+            });
+          }
+        }
+      }
+
+      return ctx.prisma.borrow.findMany({
+        where: { userId, ...(args.status && { status: args.status }) },
+        ...page(args, 20),
+        orderBy: { borrowedAt: "desc" },
+        include: { book: { include: { authors: true } } },
+      });
+    },
+
+    borrowsCount: (_: unknown, { status }: { status?: BorrowStatus | null }, ctx: Ctx) => {
+      requireStaff(ctx);
+      return ctx.prisma.borrow.count({ where: status ? { status } : {} });
+    },
+
+    overdueBorrows: async (_: unknown, __: unknown, ctx: Ctx) => {
+      requireStaff(ctx);
+      await markOverdue(ctx.prisma);
+      return ctx.prisma.borrow.findMany({
+        where: { status: "OVERDUE" },
+        orderBy: { dueDate: "asc" },
+        include: withUserAndBook,
+      });
+    },
+  },
+
+  Mutation: {
+    createBorrow: async (_: unknown, { input }: { input: BorrowCreateInput }, ctx: Ctx) => {
+      const viewer = requireSelfOrStaff(ctx, input.userId, "Not authorized to borrow on behalf of another user");
+      const dueDate = parseFutureDate(input.dueDate, "dueDate must be in the future");
+      const staff = isStaff(viewer.role);
+
+      return ctx.prisma.$transaction(async (tx) => {
+        const user = await tx.user.findUnique({ where: { id: input.userId } });
+        if (!user || user.deletedAt) throw userError("User not found");
+
+        const book = await tx.book.findUnique({ where: { id: input.bookId } });
+        if (!book || book.deletedAt) throw userError("Book not found");
+
+        // Conditional decrement: two requests racing for the last copy cannot
+        // both succeed, which a read-then-write check allowed.
+        const taken = await tx.book.updateMany({
+          where: { id: book.id, available: { gt: 0 } },
+          data: { available: { decrement: 1 } },
+        });
+        if (taken.count === 0) throw userError("Book is not available for borrowing");
+
+        // Staff checkouts are immediate; a member's request waits for approval.
+        const borrow = await tx.borrow.create({
+          data: {
+            user: { connect: { id: user.id } },
+            book: { connect: { id: book.id } },
+            dueDate,
+            status: staff ? "BORROWED" : "PENDING_APPROVAL",
+            ...(input.note && { note: input.note }),
+          },
+          include: withUserAndBook,
+        });
+
+        if (!staff) {
+          const kind = dueDate.toDateString() === new Date().toDateString() ? "Read" : "Borrow";
+          await createNotificationsForStaff(tx, {
+            type: "BORROW_REQUEST",
+            title: `New ${kind} Request`,
+            message: `${user.firstName} ${user.lastName} requested to ${kind.toLowerCase()} "${book.title}"`,
+            link: "/admin?tab=pending",
+            data: {
+              borrowId: borrow.id,
+              bookTitle: book.title,
+              userName: `${user.firstName} ${user.lastName}`,
+            },
+          });
+        }
+        return borrow;
+      });
+    },
+
+    updateBorrow: async (_: unknown, { id, input }: { id: string; input: BorrowUpdateInput }, ctx: Ctx) => {
+      requireStaff(ctx);
+      const borrow = await ctx.prisma.borrow.findUnique({ where: { id } });
+      if (!borrow) throw userError("Borrow record not found");
+
+      const data: Prisma.BorrowUpdateInput = {};
+      if (input.status != null) data.status = input.status;
+      if (input.returnedAt !== undefined) {
+        data.returnedAt = input.returnedAt ? new Date(input.returnedAt) : null;
+      }
+      if (input.dueDate != null) {
+        data.dueDate = parseFutureDate(input.dueDate, "New due date must be in the future");
+        // Extending an overdue loan puts it back in good standing.
+        if (borrow.status === "OVERDUE" && input.status == null) data.status = "BORROWED";
+      }
+
+      return ctx.prisma.borrow.update({ where: { id }, data, include: { user: true, book: true } });
+    },
+
+    approveBorrow: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
+      requireStaff(ctx);
+      const borrow = await ctx.prisma.borrow.findUnique({ where: { id }, include: { book: true } });
+      if (!borrow) throw userError("Borrow request not found");
+      if (borrow.status !== "PENDING_APPROVAL") throw userError("Borrow is not pending approval");
+
+      const updated = await ctx.prisma.borrow.update({
+        where: { id },
+        data: { status: "BORROWED" },
+        include: { user: true, book: true },
+      });
+
+      await createNotification(ctx.prisma, {
+        userId: borrow.userId,
+        type: "BORROW_APPROVED",
+        title: "Borrow Request Approved",
+        message: `Your request to borrow "${borrow.book.title}" has been approved. Due date: ${borrow.dueDate.toLocaleDateString()}.`,
+        link: "/dashboard",
+        data: { borrowId: borrow.id, bookTitle: borrow.book.title },
+      });
+      return updated;
+    },
+
+    rejectBorrow: async (_: unknown, { id, reason }: { id: string; reason?: string | null }, ctx: Ctx) => {
+      requireStaff(ctx);
+      const borrow = await ctx.prisma.borrow.findUnique({ where: { id }, include: { book: true } });
+      if (!borrow) throw userError("Borrow request not found");
+      if (borrow.status !== "PENDING_APPROVAL") throw userError("Borrow is not pending approval");
+
+      await ctx.prisma.$transaction(async (tx) => {
+        await tx.book.update({ where: { id: borrow.bookId }, data: { available: { increment: 1 } } });
+        await tx.borrow.delete({ where: { id } });
+        await createNotification(tx, {
+          userId: borrow.userId,
+          type: "BORROW_REJECTED",
+          title: "Borrow Request Not Approved",
+          message: `Your request to borrow "${borrow.book.title}" was not approved.${reason ? ` Reason: ${reason}` : ""}`,
+          link: "/dashboard",
+          data: { bookTitle: borrow.book.title },
+        });
+      });
+      return true;
+    },
+
+    cancelBorrowRequest: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
+      const { userId } = requireUser(ctx);
+      const borrow = await ctx.prisma.borrow.findUnique({ where: { id } });
+      if (!borrow) throw userError("Borrow request not found");
+      if (borrow.status !== "PENDING_APPROVAL") throw userError("Can only cancel pending requests");
+      if (borrow.userId !== userId) throw forbidden();
+
+      await ctx.prisma.$transaction(async (tx) => {
+        await tx.book.update({ where: { id: borrow.bookId }, data: { available: { increment: 1 } } });
+        await tx.borrow.delete({ where: { id } });
+      });
+      return true;
+    },
+
+    returnBook: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
+      requireUser(ctx);
+      const borrow = await ctx.prisma.borrow.findUnique({ where: { id }, include: { book: true } });
+      if (!borrow) throw userError("Borrow record not found");
+      if (borrow.status === "RETURNED") throw userError("Book is already returned");
+      if (borrow.status === "PENDING_APPROVAL") {
+        throw userError("Cannot return a book that is pending approval");
+      }
+      requireSelfOrStaff(ctx, borrow.userId);
+
+      const returnedAt = new Date();
+
+      return ctx.prisma.$transaction(async (tx) => {
+        await tx.book.update({ where: { id: borrow.bookId }, data: { available: { increment: 1 } } });
+
+        const updated = await tx.borrow.update({
+          where: { id },
+          data: { status: "RETURNED", returnedAt },
+          include: { user: true, book: true },
+        });
+
+        const fine = await recordLateFine(tx, borrow, returnedAt);
+        if (fine) {
+          await createNotification(tx, {
+            userId: borrow.userId,
+            type: "FINE_ISSUED",
+            title: "Late Return Fine Issued",
+            message: `A fine of ${fine.amount.toLocaleString()} FCFA has been recorded for the late return of "${borrow.book.title}".`,
+            link: "/dashboard",
+            data: { borrowId: borrow.id, bookTitle: borrow.book.title, amount: fine.amount },
+          });
+        }
+
+        // The returned copy goes to the first person waiting for it.
+        const next = await tx.reservation.findFirst({
+          where: { bookId: borrow.bookId, status: "PENDING" },
+          orderBy: { createdAt: "asc" },
+        });
+        if (next) {
+          await tx.reservation.update({
+            where: { id: next.id },
+            data: {
+              status: "FULFILLED",
+              expiresAt: new Date(Date.now() + RESERVATION_PICKUP_HOURS * 60 * 60 * 1000),
+            },
+          });
+          await createNotification(tx, {
+            userId: next.userId,
+            type: "RESERVATION_READY",
+            title: "Your Reserved Book is Available",
+            message: `"${borrow.book.title}" is now available for pickup. Please collect it within ${RESERVATION_PICKUP_HOURS} hours.`,
+            link: "/dashboard",
+            data: { reservationId: next.id, bookTitle: borrow.book.title },
+          });
+        }
+        return updated;
+      });
+    },
+  },
+
+  Borrow: {
+    user: (parent: BorrowParent, _: unknown, ctx: Ctx) =>
+      parent.user ?? ctx.prisma.user.findUnique({ where: { id: parent.userId } }),
+
+    book: (parent: BorrowParent, _: unknown, ctx: Ctx) =>
+      parent.book ?? ctx.prisma.book.findUnique({ where: { id: parent.bookId } }),
+
+    fine: (parent: BorrowParent, _: unknown, ctx: Ctx) =>
+      parent.fine !== undefined ? parent.fine : ctx.prisma.fine.findUnique({ where: { borrowId: parent.id } }),
+  },
+};

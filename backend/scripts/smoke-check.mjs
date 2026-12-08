@@ -1,0 +1,225 @@
+/**
+ * Smoke check: the core loan cycle and the access rules, against a running API.
+ *
+ *   ADMIN_EMAIL=... ADMIN_PASSWORD=... node scripts/smoke-check.mjs
+ *   API_URL defaults to http://localhost:4000/graphql
+ *
+ * Creates two member accounts and one book, exercises them, then deletes them.
+ * It also needs DATABASE_URL (read from .env) to backdate one loan, which is
+ * the only way to test a late return without waiting for a real due date.
+ * Development and staging databases only.
+ */
+
+import "dotenv/config";
+import { PrismaClient } from "@prisma/client";
+
+const API_URL = process.env.API_URL ?? "http://localhost:4000/graphql";
+const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
+if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
+  console.error("Set ADMIN_EMAIL and ADMIN_PASSWORD (an ADMIN account on this API).");
+  process.exit(2);
+}
+
+const prisma = new PrismaClient();
+const results = [];
+let failed = 0;
+
+function check(name, ok, detail = "") {
+  results.push(`${ok ? "PASS" : "FAIL"}  ${name}${!ok && detail ? `\n      ${detail}` : ""}`);
+  if (!ok) failed++;
+}
+
+/** Runs one GraphQL operation. Returns { data, errors }. */
+async function gql(query, variables = {}, token = null) {
+  const res = await fetch(API_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "apollo-require-preflight": "true",
+      ...(token && { Authorization: `Bearer ${token}` }),
+    },
+    body: JSON.stringify({ query, variables }),
+  });
+  return res.json();
+}
+
+const code = (r) => r.errors?.[0]?.extensions?.code;
+const message = (r) => r.errors?.[0]?.message ?? "";
+
+async function login(email, password) {
+  const r = await gql(
+    `mutation Login($i: LoginInput!) { login(input: $i) { token user { id role } } }`,
+    { i: { email, password } },
+  );
+  if (!r.data) throw new Error(`login failed for ${email}: ${message(r)}`);
+  return r.data.login;
+}
+
+const stamp = Date.now();
+const created = { users: [], books: [] };
+
+async function main() {
+  const health = await fetch(API_URL.replace(/\/graphql$/, "/health")).then((r) => r.json());
+  check("/health reports ok", health.status === "ok", JSON.stringify(health));
+
+  const admin = await login(ADMIN_EMAIL, ADMIN_PASSWORD);
+  check("admin can log in", admin.user.role === "ADMIN");
+
+  const wrong = await gql(
+    `mutation Login($i: LoginInput!) { login(input: $i) { token } }`,
+    { i: { email: ADMIN_EMAIL, password: "definitely-not-it" } },
+  );
+  check("wrong password gives a generic message", message(wrong) === "Invalid email or password", message(wrong));
+
+  // ── Two members and a one-copy book ──────────────────────────────────────
+  const memberPw = "Member-Pass-1";
+  const makeMember = async (n) => {
+    const r = await gql(
+      `mutation C($i: UserCreateInput!) { createUser(input: $i) { id } }`,
+      { i: { email: `smoke-${n}-${stamp}@check.local`, password: memberPw, firstName: "Smoke", lastName: `M${n}`, requiresPasswordChange: false } },
+      admin.token,
+    );
+    if (!r.data) throw new Error(`createUser failed: ${message(r)}`);
+    created.users.push(r.data.createUser.id);
+    return { id: r.data.createUser.id, email: `smoke-${n}-${stamp}@check.local` };
+  };
+  const m1 = await makeMember(1);
+  const m2 = await makeMember(2);
+  const s1 = await login(m1.email, memberPw);
+  const s2 = await login(m2.email, memberPw);
+
+  const bookRes = await gql(
+    `mutation B($i: BookCreateInput!) { createBook(input: $i) { id available } }`,
+    { i: { title: `Smoke Book ${stamp}`, isbn: `SMOKE${stamp}`, publishedAt: "2020-01-01", pageCount: 10, quantity: 1 } },
+    admin.token,
+  );
+  const bookId = bookRes.data?.createBook.id;
+  if (bookId) created.books.push(bookId);
+  check("staff can create a book", !!bookId, message(bookRes));
+
+  // ── Privilege escalation ─────────────────────────────────────────────────
+  const escalate = await gql(
+    `mutation U($id: ID!) { updateUser(id: $id, input: { role: ADMIN }) { role } }`,
+    { id: m1.id },
+    s1.token,
+  );
+  const m1Row = await prisma.user.findUnique({ where: { id: m1.id } });
+  check("a member cannot make themselves ADMIN", code(escalate) === "FORBIDDEN" && m1Row.role === "USER", JSON.stringify(escalate));
+
+  const adminSelf = await gql(
+    `mutation U($id: ID!) { updateUser(id: $id, input: { role: USER }) { role } }`,
+    { id: admin.user.id },
+    admin.token,
+  );
+  check("an admin cannot change their own role", !!adminSelf.errors, JSON.stringify(adminSelf));
+
+  // ── Password change needs the current password ───────────────────────────
+  const noCurrent = await gql(
+    `mutation U($id: ID!) { updateUser(id: $id, input: { password: "New-Pass-123" }) { id } }`,
+    { id: m1.id },
+    s1.token,
+  );
+  check("changing your password requires the current one", message(noCurrent) === "Current password is incorrect", message(noCurrent));
+
+  const withCurrent = await gql(
+    `mutation U($id: ID!) { updateUser(id: $id, input: { password: "New-Pass-123", currentPassword: "${memberPw}" }) { id } }`,
+    { id: m1.id },
+    s1.token,
+  );
+  check("...and works with it", !!withCurrent.data, message(withCurrent));
+
+  // ── Loans: access rules, late fine, reservations ─────────────────────────
+  const due = new Date(Date.now() + 7 * 86_400_000).toISOString();
+  const loan = await gql(
+    `mutation L($i: BorrowCreateInput!) { createBorrow(input: $i) { id status } }`,
+    { i: { userId: m1.id, bookId, dueDate: due } },
+    admin.token,
+  );
+  const loanId = loan.data?.createBorrow.id;
+  check("staff checkout is immediate", loan.data?.createBorrow.status === "BORROWED", message(loan));
+
+  const anon = await gql(`query B($id: ID!) { borrow(id: $id) { id } }`, { id: loanId });
+  check("a loan is not readable signed out", code(anon) === "UNAUTHENTICATED", JSON.stringify(anon));
+
+  const other = await gql(`query B($id: ID!) { borrow(id: $id) { id user { email } } }`, { id: loanId }, s2.token);
+  check("a member cannot read another member's loan", code(other) === "FORBIDDEN", JSON.stringify(other));
+
+  const own = await gql(`query B($id: ID!) { borrow(id: $id) { id } }`, { id: loanId }, s1.token);
+  check("the borrower can read their loan", own.data?.borrow?.id === loanId, message(own));
+
+  const reserve = await gql(`mutation R($b: ID!) { createReservation(bookId: $b) { id } }`, { b: bookId }, s2.token);
+  check("a member can reserve a book with no copy left", !!reserve.data, message(reserve));
+
+  // Pretend the loan was due 3 days ago, then return it.
+  await prisma.borrow.update({
+    where: { id: loanId },
+    data: { dueDate: new Date(Date.now() - 3 * 86_400_000 + 60_000) },
+  });
+  const ret = await gql(`mutation R($id: ID!) { returnBook(id: $id) { status } }`, { id: loanId }, s1.token);
+  check("the borrower can return the book", ret.data?.returnBook.status === "RETURNED", message(ret));
+
+  const fine = await gql(`query F($b: ID!) { fine(borrowId: $b) { daysOverdue amount dailyRate } }`, { b: loanId }, s1.token);
+  const f = fine.data?.fine;
+  check("a late return records a fine", f && f.daysOverdue === 3 && f.amount === 3 * f.dailyRate, JSON.stringify(fine));
+
+  const otherFine = await gql(`query F($b: ID!) { fine(borrowId: $b) { amount } }`, { b: loanId }, s2.token);
+  check("a member cannot read another member's fine", code(otherFine) === "FORBIDDEN", JSON.stringify(otherFine));
+
+  const resv = await prisma.reservation.findFirst({ where: { bookId, userId: m2.id } });
+  check("the returned copy goes to the first reservation", resv?.status === "FULFILLED", resv?.status);
+
+  // ── Reviews: public, but not their authors' email addresses ──────────────
+  await gql(
+    `mutation C($i: ReviewCreateInput!) { createReview(input: $i) { id } }`,
+    { i: { bookId, rating: 4, comment: "smoke" } },
+    s1.token,
+  );
+  const q = `query R($b: ID!) { bookReviews(bookId: $b) { userEmail } }`;
+  const seenByOther = await gql(q, { b: bookId }, s2.token);
+  const seenByAuthor = await gql(q, { b: bookId }, s1.token);
+  check(
+    "review emails are hidden from other members",
+    seenByOther.data?.bookReviews[0]?.userEmail === "" && seenByAuthor.data?.bookReviews[0]?.userEmail === m1.email,
+    JSON.stringify({ seenByOther, seenByAuthor }),
+  );
+
+  // ── Two checkouts racing for the last copy ───────────────────────────────
+  const race = await Promise.all(
+    [m1.id, m2.id].map((userId) =>
+      gql(
+        `mutation L($i: BorrowCreateInput!) { createBorrow(input: $i) { id } }`,
+        { i: { userId, bookId, dueDate: due } },
+        admin.token,
+      ),
+    ),
+  );
+  const wins = race.filter((r) => r.data).length;
+  const book = await prisma.book.findUnique({ where: { id: bookId } });
+  check("only one of two simultaneous checkouts gets the last copy", wins === 1 && book.available === 0, JSON.stringify({ wins, available: book.available }));
+}
+
+async function cleanup() {
+  // Direct deletes: the checks above are what is being tested, not deletion.
+  for (const id of created.users) {
+    await prisma.notification.deleteMany({ where: { userId: id } });
+    await prisma.fine.deleteMany({ where: { userId: id } });
+    await prisma.reservation.deleteMany({ where: { userId: id } });
+    await prisma.review.deleteMany({ where: { userId: id } });
+    await prisma.borrow.deleteMany({ where: { userId: id } });
+  }
+  await prisma.book.deleteMany({ where: { id: { in: created.books } } });
+  await prisma.user.deleteMany({ where: { id: { in: created.users } } });
+}
+
+try {
+  await main();
+} catch (err) {
+  check("smoke check ran to the end", false, err.stack ?? String(err));
+} finally {
+  await cleanup().catch((err) => console.error("cleanup failed:", err.message));
+  await prisma.$disconnect();
+}
+
+console.log(results.join("\n"));
+console.log(`\n${results.length - failed}/${results.length} checks passed`);
+process.exit(failed ? 1 : 0);

@@ -1,9 +1,10 @@
 node_modules
+dist
+generated
 npm-debug.log
 .git
 .gitignore
 .env
 .env.*
-!.env.production
 *.md
-generated/
+scripts
