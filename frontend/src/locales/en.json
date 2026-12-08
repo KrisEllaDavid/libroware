@@ -118,6 +118,7 @@
     "pointCamera":    "Point camera at barcode",
     "networkError":   "Network error",
     "noBookFound":    "No book found for this ISBN",
+    "lookupOffline":  "Online lookup needs internet access, which this network does not have. Fill in the details by hand.",
     "lookupFailed":   "Lookup failed",
     "rateLimited":    "Too many lookups — please wait a few seconds and try again",
     "cameraDenied":   "Camera access denied or unavailable"

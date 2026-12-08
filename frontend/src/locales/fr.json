@@ -118,6 +118,7 @@
     "pointCamera":    "Pointez la caméra vers le code-barres",
     "networkError":   "Erreur réseau",
     "noBookFound":    "Aucun livre trouvé pour cet ISBN",
+    "lookupOffline":  "La recherche en ligne nécessite un accès à Internet, indisponible sur ce réseau. Saisissez les informations à la main.",
     "lookupFailed":   "Recherche échouée",
     "rateLimited":    "Trop de recherches — veuillez patienter quelques secondes et réessayer",
     "cameraDenied":   "Accès à la caméra refusé ou indisponible"

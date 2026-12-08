@@ -45,7 +45,9 @@ const ProfileEditor: React.FC<ProfileEditorProps> = ({ onClose, onUpdate }) => {
       const options = {
         maxSizeMB: 1,
         maxWidthOrHeight: 800,
-        useWebWorker: true
+        // The worker build is fetched from cdn.jsdelivr.net, which a LAN install
+        // cannot reach; an 800px avatar compresses fast on the main thread.
+        useWebWorker: false
       };
 
       const compressedFile = await imageCompression(file, options);

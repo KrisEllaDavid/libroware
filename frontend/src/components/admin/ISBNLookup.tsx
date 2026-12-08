@@ -19,8 +19,12 @@ interface Props {
 
 type Step = 'idle' | 'scanning' | 'loading' | 'preview' | 'error';
 
+// Online enrichment only. Libroware usually runs on a campus LAN, often with no
+// internet access: the lookup then fails fast with a clear message and the
+// librarian fills the form by hand. Nothing else in the app depends on it.
 const OPEN_LIBRARY = (isbn: string) =>
   `https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&jscmd=data&format=json`;
+const LOOKUP_TIMEOUT_MS = 8000;
 
 // Small in-memory cache so re-looking-up the same ISBN (e.g. after fixing a
 // typo and retrying) doesn't fire a second network request.
@@ -32,7 +36,13 @@ async function fetchByISBN(isbn: string): Promise<BookData> {
   const cached = lookupCache.get(clean);
   if (cached) return cached;
 
-  const res = await fetch(OPEN_LIBRARY(clean));
+  let res: Response;
+  try {
+    res = await fetch(OPEN_LIBRARY(clean), { signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) });
+  } catch {
+    // No route to the internet, DNS failure or timeout.
+    throw new Error('offline');
+  }
   if (!res.ok) {
     if (res.status === 429) throw new Error('ratelimited');
     throw new Error('network');
@@ -84,7 +94,8 @@ const ISBNLookup: React.FC<Props> = ({ onData }) => {
       setPreview(data);
       setStep('preview');
     } catch (e: any) {
-      const msg = e.message === 'network' ? t('books.networkError')
+      const msg = e.message === 'offline' ? t('books.lookupOffline')
+                 : e.message === 'network' ? t('books.networkError')
                  : e.message === 'notfound' ? t('books.noBookFound')
                  : e.message === 'ratelimited' ? t('books.rateLimited')
                  : t('books.lookupFailed');
