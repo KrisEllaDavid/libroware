@@ -16,6 +16,8 @@ export interface Ctx {
   userId: string | null;
   role: Role | null;
   res: Response | undefined;
+  /** Caller's address (IPv6 grouped by /56), for per-address throttling. */
+  ip: string;
 }
 
 /** What a resolver receives once a guard has passed. */

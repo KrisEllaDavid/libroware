@@ -2,6 +2,12 @@ import bcrypt from "bcryptjs";
 import type { Prisma, Role, User } from "@prisma/client";
 import { clearAuthCookie, setAuthCookie, signSessionToken } from "../../auth.js";
 import {
+  loginPerAccount,
+  loginPerAddress,
+  signupPerAddress,
+  tooManyAttempts,
+} from "../../services/attempts.js";
+import {
   type Ctx,
   type Page,
   forbidden,
@@ -101,6 +107,7 @@ export const userResolvers = {
 
   Mutation: {
     signup: async (_: unknown, { input }: { input: UserCreateInput }, ctx: Ctx) => {
+      if (!signupPerAddress.take(ctx.ip)) throw tooManyAttempts();
       const { email, password, firstName, lastName } = input;
       if (!EMAIL_REGEX.test(email)) throw userError("Invalid email format");
       checkPassword(password);
@@ -122,10 +129,17 @@ export const userResolvers = {
     },
 
     login: async (_: unknown, { input }: { input: { email: string; password: string } }, ctx: Ctx) => {
+      // Charged up front; a correct password hands the attempts back.
+      const accountKey = `${ctx.ip}:${input.email.toLowerCase()}`;
+      if (!loginPerAccount.take(accountKey) || !loginPerAddress.take(ctx.ip)) throw tooManyAttempts();
+
       const user = await ctx.prisma.user.findUnique({ where: { email: input.email } });
       // One message for both failures, so the form does not reveal which accounts exist.
       const valid = user && !user.deletedAt && (await bcrypt.compare(input.password, user.password));
       if (!user || !valid) throw userError("Invalid email or password");
+
+      loginPerAccount.clear(accountKey);
+      loginPerAddress.release(ctx.ip);
       return startSession(ctx, user);
     },
 

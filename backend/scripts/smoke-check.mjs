@@ -8,6 +8,9 @@
  * It also needs DATABASE_URL (read from .env) to backdate one loan, which is
  * the only way to test a late return without waiting for a real due date.
  * Development and staging databases only.
+ *
+ * Each run spends 21 of the 100 wrong passwords one address may send per
+ * 15 minutes; after four quick runs, restart the API to reset the count.
  */
 
 import "dotenv/config";
@@ -70,6 +73,14 @@ async function main() {
     { i: { email: ADMIN_EMAIL, password: "definitely-not-it" } },
   );
   check("wrong password gives a generic message", message(wrong) === "Invalid email or password", message(wrong));
+
+  // Guesses at one account, sent without the operation name the old limiter looked for.
+  const ghost = { email: `nobody-${stamp}@check.local`, password: "a-guess" };
+  let guess;
+  for (let n = 0; n < 21; n++) {
+    guess = await gql(`mutation { login(input: { email: "${ghost.email}", password: "${ghost.password}" }) { token } }`);
+  }
+  check("repeated wrong passwords are throttled, whatever the operation is called", code(guess) === "TOO_MANY_REQUESTS", JSON.stringify(guess));
 
   // ── Two members and a one-copy book ──────────────────────────────────────
   const memberPw = "Member-Pass-1";

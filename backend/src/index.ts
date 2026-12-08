@@ -5,8 +5,8 @@
  *  · `trust proxy` is set before anything reads `req.ip`: in production nginx
  *    sits in front, and without it every client looks like the proxy (one
  *    shared rate-limit bucket for the whole campus).
- *  · the body is parsed before the login limiter, which keys on the email
- *    being tried.
+ *  · login and signup are throttled in their resolvers (services/attempts.ts),
+ *    not here: middleware only sees the operation name the client chose.
  */
 
 import { createHash } from "node:crypto";
@@ -44,21 +44,8 @@ const globalLimiter = rateLimit({
   keyGenerator: sessionOrIpKey,
 });
 
-/** Per address AND account tried, so guessing one password cannot lock out a whole lab. */
-const authLimiter = rateLimit({
-  windowMs: 15 * 60_000,
-  limit: 20,
-  standardHeaders: "draft-7",
-  legacyHeaders: false,
-  keyGenerator: (req) => {
-    const body = req.body as { variables?: { input?: { email?: unknown } } } | undefined;
-    const email = body?.variables?.input?.email;
-    return `${clientIp(req)}:${typeof email === "string" ? email.toLowerCase() : ""}`;
-  },
-  message: { errors: [{ message: "Too many attempts, please try again later." }] },
-});
-
-const AUTH_OPERATIONS = new Set(["login", "signup"]);
+/** Outcomes a user can cause and act on; anything else gets logged. */
+const EXPECTED_ERRORS = new Set(["BAD_USER_INPUT", "UNAUTHENTICATED", "FORBIDDEN", "TOO_MANY_REQUESTS"]);
 
 async function main(): Promise<void> {
   const app = express();
@@ -85,7 +72,7 @@ async function main(): Promise<void> {
     formatError: (formatted, error) => {
       const code = formatted.extensions?.code;
       // Expected outcomes (bad input, not signed in) are not worth a log line.
-      if (code !== "BAD_USER_INPUT" && code !== "UNAUTHENTICATED" && code !== "FORBIDDEN") {
+      if (!EXPECTED_ERRORS.has(String(code))) {
         console.error("[graphql]", error);
       }
       return formatted;
@@ -108,14 +95,6 @@ async function main(): Promise<void> {
     }),
     express.json({ limit: "50mb" }),
     globalLimiter,
-    (req, res, next) => {
-      const operation = (req.body as { operationName?: unknown } | undefined)?.operationName;
-      if (typeof operation === "string" && AUTH_OPERATIONS.has(operation.toLowerCase())) {
-        authLimiter(req, res, next);
-        return;
-      }
-      next();
-    },
     // Records the acting user for the audit log on every write in this request.
     (req, _res, next) => {
       const viewer = verifySessionToken(tokenFromRequest(req));
@@ -124,7 +103,13 @@ async function main(): Promise<void> {
     expressMiddleware(server, {
       context: async ({ req, res }): Promise<Ctx> => {
         const viewer = verifySessionToken(tokenFromRequest(req));
-        return { prisma: db, userId: viewer?.userId ?? null, role: viewer?.role ?? null, res };
+        return {
+          prisma: db,
+          userId: viewer?.userId ?? null,
+          role: viewer?.role ?? null,
+          res,
+          ip: clientIp(req),
+        };
       },
     }),
   );
