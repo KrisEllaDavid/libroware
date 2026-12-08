@@ -3,12 +3,15 @@ const RESERVATION_EXPIRY_HOURS = 48;
 
 module.exports = {
   Query: {
-    reservation: async (_, { id }, { userId, prisma }) => {
+    reservation: async (_, { id }, { userId, role, prisma }) => {
       if (!userId) throw new Error("Not authenticated");
-      return prisma.reservation.findUnique({
+      const reservation = await prisma.reservation.findUnique({
         where:   { id },
         include: { book: true, user: true },
       });
+      if (reservation && reservation.userId !== userId && !(role === "ADMIN" || role === "LIBRARIAN"))
+        throw new Error("Not authorized");
+      return reservation;
     },
 
     userReservations: async (_, { userId: targetId, skip = 0, take = 20 }, { userId, role, prisma }) => {

@@ -5,10 +5,11 @@ let FINE_RATE_PER_DAY = parseFloat(process.env.FINE_RATE_PER_DAY || "100");
 /**
  * Compute the fine for a borrow and upsert it in the database.
  * Called automatically by returnBook resolver.
+ *
+ * Decided from the dates alone. It used to check the loan's status too, but
+ * returnBook calls it after marking the loan RETURNED, so no fine was ever issued.
  */
 async function computeAndSaveFine(borrow, prisma) {
-  if (borrow.status !== "OVERDUE" && borrow.status !== "BORROWED") return null;
-
   const returnDate = borrow.returnedAt ? new Date(borrow.returnedAt) : new Date();
   const dueDate    = new Date(borrow.dueDate);
 
@@ -37,12 +38,15 @@ module.exports = {
   computeAndSaveFine,
 
   Query: {
-    fine: async (_, { borrowId }, { userId, prisma }) => {
+    fine: async (_, { borrowId }, { userId, role, prisma }) => {
       if (!userId) throw new Error("Not authenticated");
-      return prisma.fine.findUnique({
+      const fine = await prisma.fine.findUnique({
         where:   { borrowId },
         include: { borrow: true },
       });
+      if (fine && fine.userId !== userId && !(role === "ADMIN" || role === "LIBRARIAN"))
+        throw new Error("Not authorized");
+      return fine;
     },
 
     userFines: async (_, { userId: targetId, skip = 0, take = 20 }, { userId, role, prisma }) => {

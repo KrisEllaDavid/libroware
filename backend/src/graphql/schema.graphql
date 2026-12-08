@@ -186,6 +186,7 @@ input UserCreateInput {
 input UserUpdateInput {
   email: String
   password: String
+  currentPassword: String
   firstName: String
   lastName: String
   role: Role

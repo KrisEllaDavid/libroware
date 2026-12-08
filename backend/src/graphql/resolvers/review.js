@@ -97,5 +97,9 @@ module.exports = {
       if (parent.book) return parent.book;
       return prisma.book.findUnique({ where: { id: parent.bookId } });
     },
+    // Reviews are public, their authors' email addresses are not: only the
+    // author (who needs it to find their own review) and staff see it.
+    userEmail: (parent, _, { userId, role }) =>
+      parent.userId === userId || role === "ADMIN" || role === "LIBRARIAN" ? parent.userEmail : "",
   },
 };

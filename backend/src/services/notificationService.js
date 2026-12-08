@@ -43,6 +43,15 @@ function dayRange(daysFromNow) {
   return { gte: start, lt: end };
 }
 
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function bookLine(borrow) {
   const authors = borrow.book.authors?.map((a) => a.name).join(", ");
   return authors ? `${borrow.book.title} by ${authors}` : borrow.book.title;
@@ -58,8 +67,8 @@ function fmtDate(d) {
 
 function dueSoonHtml(borrow) {
   return `
-<p>Hi ${borrow.user.firstName},</p>
-<p>This is a friendly reminder that <strong>${bookLine(borrow)}</strong>
+<p>Hi ${escapeHtml(borrow.user.firstName)},</p>
+<p>This is a friendly reminder that <strong>${escapeHtml(bookLine(borrow))}</strong>
 is due back in <strong>3 days</strong> (${fmtDate(borrow.dueDate)}).
 Please return it on time to avoid late fees.</p>
 <p>— Libroware</p>`;
@@ -67,16 +76,16 @@ Please return it on time to avoid late fees.</p>
 
 function dueTodayHtml(borrow) {
   return `
-<p>Hi ${borrow.user.firstName},</p>
-<p><strong>${bookLine(borrow)}</strong> is due back <strong>today</strong>
+<p>Hi ${escapeHtml(borrow.user.firstName)},</p>
+<p><strong>${escapeHtml(bookLine(borrow))}</strong> is due back <strong>today</strong>
 (${fmtDate(borrow.dueDate)}). Please return it today to avoid late fees.</p>
 <p>— Libroware</p>`;
 }
 
 function overdueHtml(borrow, daysOverdue) {
   return `
-<p>Hi ${borrow.user.firstName},</p>
-<p><strong>${bookLine(borrow)}</strong> was due on ${fmtDate(borrow.dueDate)}
+<p>Hi ${escapeHtml(borrow.user.firstName)},</p>
+<p><strong>${escapeHtml(bookLine(borrow))}</strong> was due on ${fmtDate(borrow.dueDate)}
 and is now <strong>${daysOverdue} day(s) overdue</strong>.
 Please return it as soon as possible — daily late fees are accruing.</p>
 <p>— Libroware</p>`;

@@ -1,18 +1,34 @@
 const { computeAndSaveFine } = require("./fine");
 const { createNotification, createNotificationsForStaff } = require("./notification");
 
+/**
+ * Reads a loan with its row locked until the transaction ends. Two requests on
+ * the same loan (a double tap, an offline replay, two librarians) then take
+ * turns, and the second sees what the first did instead of putting the same
+ * copy back on the shelf twice.
+ */
+async function lockBorrow(tx, id) {
+  await tx.$queryRaw`SELECT 1 FROM "Borrow" WHERE "id" = ${id} FOR UPDATE`;
+  return tx.borrow.findUnique({ where: { id }, include: { user: true, book: true } });
+}
+
 module.exports = {
   Query: {
-    borrow: async (_, { id }, { prisma }) => {
+    borrow: async (_, { id }, { userId, role, prisma }) => {
+      if (!userId) throw new Error("Not authenticated");
       await prisma.borrow.updateMany({
         where: { id, status: "BORROWED", dueDate: { lt: new Date() } },
         data: { status: "OVERDUE" },
       });
 
-      return prisma.borrow.findUnique({
+      const borrow = await prisma.borrow.findUnique({
         where: { id },
         include: { user: true, book: { include: { authors: true } } },
       });
+      // Only the borrower or staff may see a loan: it carries the borrower's details.
+      if (borrow && borrow.userId !== userId && !(role === "ADMIN" || role === "LIBRARIAN"))
+        throw new Error("Not authorized");
+      return borrow;
     },
 
     borrows: async (_, { skip = 0, take = 10, status }, { userId, role, prisma }) => {
@@ -141,13 +157,14 @@ module.exports = {
         const book = await tx.book.findUnique({ where: { id: bookId } });
         if (!book) throw new Error("Book not found");
 
-        if (book.available <= 0)
-          throw new Error("Book is not available for borrowing");
-
-        await tx.book.update({
-          where: { id: bookId },
+        // Conditional decrement: of two checkouts racing for the last copy,
+        // only one finds a copy left. A read-then-write let both through.
+        const taken = await tx.book.updateMany({
+          where: { id: bookId, available: { gt: 0 } },
           data: { available: { decrement: 1 } },
         });
+        if (taken.count === 0)
+          throw new Error("Book is not available for borrowing");
 
         // Staff checkouts go directly to BORROWED; member requests need approval
         const initialStatus = isStaff ? "BORROWED" : "PENDING_APPROVAL";
@@ -220,30 +237,29 @@ module.exports = {
       if (role !== "ADMIN" && role !== "LIBRARIAN")
         throw new Error("Not authorized");
 
-      const borrow = await prisma.borrow.findUnique({
-        where: { id },
-        include: { user: true, book: true },
-      });
-      if (!borrow) throw new Error("Borrow request not found");
-      if (borrow.status !== "PENDING_APPROVAL")
-        throw new Error("Borrow is not pending approval");
+      return prisma.$transaction(async (tx) => {
+        const borrow = await lockBorrow(tx, id);
+        if (!borrow) throw new Error("Borrow request not found");
+        if (borrow.status !== "PENDING_APPROVAL")
+          throw new Error("Borrow is not pending approval");
 
-      const updated = await prisma.borrow.update({
-        where: { id },
-        data: { status: "BORROWED" },
-        include: { user: true, book: true },
-      });
+        const updated = await tx.borrow.update({
+          where: { id },
+          data: { status: "BORROWED" },
+          include: { user: true, book: true },
+        });
 
-      await createNotification(prisma, {
-        userId: borrow.userId,
-        type: "BORROW_APPROVED",
-        title: "Borrow Request Approved",
-        message: `Your request to borrow "${borrow.book.title}" has been approved. Due date: ${new Date(borrow.dueDate).toLocaleDateString()}.`,
-        link: "/dashboard",
-        data: { borrowId: borrow.id, bookTitle: borrow.book.title },
-      });
+        await createNotification(tx, {
+          userId: borrow.userId,
+          type: "BORROW_APPROVED",
+          title: "Borrow Request Approved",
+          message: `Your request to borrow "${borrow.book.title}" has been approved. Due date: ${new Date(borrow.dueDate).toLocaleDateString()}.`,
+          link: "/dashboard",
+          data: { borrowId: borrow.id, bookTitle: borrow.book.title },
+        });
 
-      return updated;
+        return updated;
+      });
     },
 
     rejectBorrow: async (_, { id, reason }, { userId, role, prisma }) => {
@@ -251,15 +267,12 @@ module.exports = {
       if (role !== "ADMIN" && role !== "LIBRARIAN")
         throw new Error("Not authorized");
 
-      const borrow = await prisma.borrow.findUnique({
-        where: { id },
-        include: { user: true, book: true },
-      });
-      if (!borrow) throw new Error("Borrow request not found");
-      if (borrow.status !== "PENDING_APPROVAL")
-        throw new Error("Borrow is not pending approval");
-
       await prisma.$transaction(async (tx) => {
+        const borrow = await lockBorrow(tx, id);
+        if (!borrow) throw new Error("Borrow request not found");
+        if (borrow.status !== "PENDING_APPROVAL")
+          throw new Error("Borrow is not pending approval");
+
         await tx.book.update({
           where: { id: borrow.bookId },
           data: { available: { increment: 1 } },
@@ -282,16 +295,13 @@ module.exports = {
     cancelBorrowRequest: async (_, { id }, { userId: callerId, prisma }) => {
       if (!callerId) throw new Error("Not authenticated");
 
-      const borrow = await prisma.borrow.findUnique({
-        where: { id },
-        include: { book: true },
-      });
-      if (!borrow) throw new Error("Borrow request not found");
-      if (borrow.status !== "PENDING_APPROVAL")
-        throw new Error("Can only cancel pending requests");
-      if (borrow.userId !== callerId) throw new Error("Not authorized");
-
       await prisma.$transaction(async (tx) => {
+        const borrow = await lockBorrow(tx, id);
+        if (!borrow) throw new Error("Borrow request not found");
+        if (borrow.status !== "PENDING_APPROVAL")
+          throw new Error("Can only cancel pending requests");
+        if (borrow.userId !== callerId) throw new Error("Not authorized");
+
         await tx.book.update({
           where: { id: borrow.bookId },
           data: { available: { increment: 1 } },
@@ -305,22 +315,19 @@ module.exports = {
     returnBook: async (_, { id }, { userId: callerId, role, prisma }) => {
       if (!callerId) throw new Error("Not authenticated");
 
-      const borrow = await prisma.borrow.findUnique({
-        where: { id },
-        include: { book: true },
-      });
-      if (!borrow) throw new Error("Borrow record not found");
-      if (borrow.status === "RETURNED")
-        throw new Error("Book is already returned");
-      if (borrow.status === "PENDING_APPROVAL")
-        throw new Error("Cannot return a book that is pending approval");
-
-      if (borrow.userId !== callerId && role !== "ADMIN" && role !== "LIBRARIAN")
-        throw new Error("Not authorized");
-
       const returnedAt = new Date();
 
       return prisma.$transaction(async (tx) => {
+        const borrow = await lockBorrow(tx, id);
+        if (!borrow) throw new Error("Borrow record not found");
+        if (borrow.status === "RETURNED")
+          throw new Error("Book is already returned");
+        if (borrow.status === "PENDING_APPROVAL")
+          throw new Error("Cannot return a book that is pending approval");
+
+        if (borrow.userId !== callerId && role !== "ADMIN" && role !== "LIBRARIAN")
+          throw new Error("Not authorized");
+
         await tx.book.update({
           where: { id: borrow.book.id },
           data: { available: { increment: 1 } },

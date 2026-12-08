@@ -1,3 +1,4 @@
+require("dotenv").config(); // before any module reads JWT_SECRET
 const express = require("express");
 const { ApolloServer } = require("@apollo/server");
 const { expressMiddleware } = require("@apollo/server/express4");
@@ -7,13 +8,11 @@ const { AsyncLocalStorage } = require("async_hooks");
 const crypto = require("crypto");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
-const rateLimit = require("express-rate-limit");
+const { rateLimit, ipKeyGenerator } = require("express-rate-limit");
 const jwt = require("jsonwebtoken");
 const resolvers = require("./graphql/resolvers");
 const { PrismaClient } = require("../generated/prisma");
 const { startNotificationScheduler } = require("./services/scheduler");
-
-require("dotenv").config();
 
 // Load schema from file
 const typeDefs = readFileSync(
@@ -106,10 +105,11 @@ async function startServer() {
   // the same NAT/campus IP — and so a single user's burst of parallel GraphQL queries
   // (dashboards, cache-and-network refetches on reconnect, etc.) doesn't get them
   // blocked alongside unrelated users. Unauthenticated requests fall back to IP.
+  const clientIp = (req) => ipKeyGenerator(req.ip || "unknown");
   const tokenOrIpKey = (req) => {
-    const auth = req.headers.authorization;
-    if (auth) return crypto.createHash("sha256").update(auth).digest("hex");
-    return req.ip;
+    const token = req.cookies?.auth_token || req.headers.authorization;
+    if (token) return crypto.createHash("sha256").update(token).digest("hex");
+    return clientIp(req);
   };
 
   // Generous global cap — a normal SPA session (dashboard widgets, lists, refetch-on-
@@ -123,16 +123,8 @@ async function startServer() {
     keyGenerator: tokenOrIpKey,
   });
 
-  // Tighter limit on login/signup, keyed by IP + the email being attempted so that
-  // brute-forcing one account doesn't lock out every other user on the same shared IP.
-  const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 20,
-    standardHeaders: true,
-    legacyHeaders: false,
-    keyGenerator: (req) => `${req.ip}:${req.body?.variables?.input?.email || ""}`,
-    message: { errors: [{ message: "Too many attempts, please try again later." }] },
-  });
+  // Login and signup are throttled inside their resolvers (services/attempts.js):
+  // middleware can only go on the operation name, which the client chooses.
 
   // Apply middleware with CORS settings
   const allowedOrigins = process.env.ALLOWED_ORIGINS
@@ -165,12 +157,6 @@ async function startServer() {
     express.urlencoded({ limit: "50mb", extended: true }),
     // Global limiter after body is parsed
     globalLimiter,
-    // Tighter limit on login/signup — body is parsed so operationName is available
-    (req, res, next) => {
-      const op = req.body?.operationName?.toLowerCase();
-      if (op === "login" || op === "signup") return authLimiter(req, res, next);
-      next();
-    },
     expressMiddleware(server, {
       context: async ({ req, res }) => {
         // Cookie-first auth: httpOnly cookie for web, bearer header for Electron/Capacitor
@@ -185,6 +171,7 @@ async function startServer() {
           role,
           prisma,
           res,
+          ip: clientIp(req),
         };
       },
     })

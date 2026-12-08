@@ -1,5 +1,11 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const {
+  loginPerAccount,
+  loginPerAddress,
+  signupPerAddress,
+  tooManyAttempts,
+} = require("../../services/attempts");
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) throw new Error("JWT_SECRET environment variable is required");
@@ -86,6 +92,7 @@ module.exports = {
   Mutation: {
     signup: async (_, { input }, context) => {
       const { prisma } = context;
+      if (!signupPerAddress.take(context.ip)) throw tooManyAttempts();
       const { email, password, firstName, lastName } = input;
 
       if (!EMAIL_REGEX.test(email)) throw new Error("Invalid email format");
@@ -126,11 +133,21 @@ module.exports = {
       const { prisma } = context;
       const { email, password } = input;
 
-      const user = await prisma.user.findUnique({ where: { email } });
-      if (!user) throw new Error("No user found with this email");
+      // Charged up front; a correct password hands the attempts back.
+      const accountKey = `${context.ip}:${String(email).toLowerCase()}`;
+      if (!loginPerAccount.take(accountKey) || !loginPerAddress.take(context.ip)) {
+        throw tooManyAttempts();
+      }
 
-      const validPassword = await bcrypt.compare(password, user.password);
-      if (!validPassword) throw new Error("Invalid password");
+      const user = await prisma.user.findUnique({ where: { email } });
+      // One message for both failures, so the form does not reveal which
+      // accounts exist; deleted accounts cannot sign in.
+      const validPassword =
+        user && !user.deletedAt && (await bcrypt.compare(password, user.password));
+      if (!user || !validPassword) throw new Error("Invalid email or password");
+
+      loginPerAccount.clear(accountKey);
+      loginPerAddress.release(context.ip);
 
       const token = jwt.sign(
         {
@@ -192,27 +209,58 @@ module.exports = {
 
     updateUser: async (_, { id, input }, { userId, role, prisma }) => {
       if (!userId) throw new Error("Not authenticated");
-      if (role !== "ADMIN" && userId !== id)
-        throw new Error("Not authorized");
+      const isAdmin = role === "ADMIN";
+      const isSelf = userId === id;
+      if (!isAdmin && !isSelf) throw new Error("Not authorized");
 
       const existingUser = await prisma.user.findUnique({ where: { id } });
       if (!existingUser || existingUser.deletedAt) throw new Error("User not found");
 
-      if (input.email && input.email !== existingUser.email) {
+      // Only an admin changes roles, and never their own: that is how the last
+      // admin locks everyone out.
+      if (input.role != null && input.role !== existingUser.role) {
+        if (!isAdmin) throw new Error("Only admins can change roles");
+        if (isSelf) throw new Error("You cannot change your own role");
+      }
+
+      // Copy only what the caller may set. Spreading the whole input let any
+      // member write their own role.
+      const data = {};
+      if (input.firstName != null) data.firstName = input.firstName;
+      if (input.lastName != null) data.lastName = input.lastName;
+      if (input.profilePicture !== undefined) data.profilePicture = input.profilePicture;
+      if (isAdmin && input.role != null) data.role = input.role;
+
+      if (input.email != null && input.email !== existingUser.email) {
         if (!EMAIL_REGEX.test(input.email))
           throw new Error("Invalid email format");
         const emailExists = await prisma.user.findUnique({
           where: { email: input.email },
         });
         if (emailExists) throw new Error("Email already in use");
+        data.email = input.email;
       }
 
-      const data = { ...input };
       if (input.password) {
         if (input.password.length < 8)
           throw new Error("Password must be at least 8 characters");
+        if (isSelf) {
+          // A voluntary change must prove the current password, so a session
+          // left open on a shared machine cannot be used to take the account.
+          // The forced first-login change is exempt: the user just signed in with it.
+          if (!existingUser.requiresPasswordChange) {
+            const ok = input.currentPassword
+              ? await bcrypt.compare(input.currentPassword, existingUser.password)
+              : false;
+            if (!ok) throw new Error("Current password is incorrect");
+          }
+          data.requiresPasswordChange = false;
+        } else if (input.requiresPasswordChange != null) {
+          data.requiresPasswordChange = input.requiresPasswordChange;
+        }
         data.password = await bcrypt.hash(input.password, 10);
-        if (userId === id) data.requiresPasswordChange = false;
+      } else if (isAdmin && !isSelf && input.requiresPasswordChange != null) {
+        data.requiresPasswordChange = input.requiresPasswordChange;
       }
 
       return prisma.user.update({ where: { id }, data });
