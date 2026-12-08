@@ -13,8 +13,8 @@ The project is organized as a monorepo with two main directories:
 
 ### Prerequisites
 
-- Node.js 18+ and npm
-- PostgreSQL 14+
+- Node.js 24 and npm
+- Docker Desktop (PostgreSQL runs in a container)
 - Git
 
 ### Setup Instructions
@@ -28,43 +28,8 @@ cd libroware
 
 #### Backend Setup
 
-1. Navigate to the backend directory:
-
-   ```bash
-   cd backend
-   ```
-
-2. Install dependencies:
-
-   ```bash
-   npm install
-   ```
-
-3. Set up environment variables:
-
-   ```bash
-   cp .env.example .env
-   ```
-
-   Edit the `.env` file with your database credentials and other settings.
-
-4. Set up the database:
-
-   ```bash
-   npx prisma migrate dev
-   ```
-
-5. Seed the database (optional):
-
-   ```bash
-   npm run seed
-   ```
-
-6. Start the backend server:
-   ```bash
-   npm start
-   ```
-   The server will be available at http://localhost:4000/graphql.
+See [backend/README.md](backend/README.md): a PostgreSQL container, `.env`, `npm install`,
+`npx prisma migrate deploy`, `npm run seed`, then `npm run dev` (API on http://localhost:4000/graphql).
 
 #### Frontend Setup
 
@@ -113,8 +78,8 @@ cd libroware
 
 ### Backend
 
-- Node.js with Express
-- Apollo Server for GraphQL API
+- Node.js with TypeScript and Express
+- Apollo Server 5 for the GraphQL API
 - Prisma ORM for database access
 - PostgreSQL for data storage
 - JWT for authentication

@@ -1,0 +1,236 @@
+# Libroware: Platform Plan (v3)
+
+Libroware is moving from a single-university app to a **library platform that any institution
+installs in its own datacenter**. Students and staff use it as a web app (installable PWA) over
+the school's LAN. The previous roadmap is in `UPGRADES.md`; that work has shipped and this plan
+builds on it.
+
+> Status: **approved**, 2026-12-08. Decisions **[D1]**–**[D4]** are in §10.
+
+---
+
+## 1. Target
+
+| | |
+|---|---|
+| **Delivery** | One Docker Compose stack (database, API, web server) installed on a VM in the institution's datacenter, with its storage. |
+| **Tenancy** | **One institution per installation.** Each school gets its own instance, database and files. Nothing is shared between schools, which keeps their data separate and the code simple. |
+| **Access** | Browsers on the campus LAN (phones, tablets, desktops) at one address, e.g. `https://library.univ-x.cm`. |
+| **Install on devices** | PWA. Android/desktop Chrome show an install prompt; iOS shows "Share, then Add to Home Screen" instructions. |
+| **First run** | A setup wizard identifies the institution (name, logo, colours, rules), and that branding is applied throughout the app. |
+| **Data** | Admin imports students (Excel/CSV/PDF), the book catalogue (Excel/CSV) and e-books (PDF/EPUB files) from the UI. |
+| **UI** | shadcn/ui components, with responsive layouts for mobile, tablet and desktop, each suited to the role using it. |
+
+### What "work like ESIGNpreps" means here
+
+Borrowed from `../esignprep`:
+
+- **Single-origin stack.** The nginx container serves the SPA and reverse-proxies `/graphql`,
+  `/files` and `/api` to the API, so the client uses relative paths, with no CORS setup and no
+  per-environment API URL.
+- **Container setup.** Compose stack, healthchecks, migrations run on boot (`prisma migrate deploy`),
+  non-root API image, named volumes, a production overlay, and config that refuses to start
+  when a secret is missing.
+- **Private file storage.** Files are streamed behind an authorization check with range requests
+  and short-lived tokens, with optional per-user watermarks on PDFs. Cloudinary is kept as an
+  optional driver.
+- **App shell.** shadcn/ui (new-york style, lucide icons, sonner toasts), `useInstall` hook,
+  service worker (`sw.js`) caching only the app shell, update flow, PDF viewer (pdf.js).
+- **Verification scripts.** `scripts/*-check.mjs` run against a live stack.
+
+Not borrowed: payments (NotchPay), paid offers and entitlements.
+
+From `../Tok/tokFrontend`: the **web/mobile parity** rule (every feature ships on every screen
+size in the same batch, through shared components), self-hosted fonts and **no third-party
+requests at load**, and the service-worker versioning discipline.
+
+---
+
+## 2. Constraints of a datacenter LAN
+
+These shape every phase:
+
+1. **Assume no internet access.** The app currently calls `ui-avatars.com` (avatars),
+   `fontshare.com` (fonts) and `openlibrary.org` (ISBN lookup). On an isolated LAN these break
+   silently. Fonts get self-hosted, avatars become locally rendered initials, and ISBN lookup
+   becomes optional ("online enrichment" when internet is available).
+2. **PWA install and service workers need HTTPS.** Browsers only allow them on `https://` or
+   `localhost`. `http://192.168.x.x` can open the app, but it will **never** show an install
+   prompt or work offline. See **[D1]**.
+3. **Email is often missing.** Imported students may have no email and the server may have no
+   SMTP. Account activation must work without email (§6.3).
+4. **Updates and backups are the institution's job.** That needs simple `install`, `update`,
+   `backup` and `restore` scripts, plus an offline image bundle for VMs with no internet
+   access at all.
+
+---
+
+## 3. Phase 0: Stabilise the foundation
+
+Before building on it:
+
+- [x] **Fix migration drift.** `schema.prisma` defines `Fine`, `Reservation`, `AuditLog`,
+      `deletedAt`, `Review.userId` and more, with no migration for them. Write one catch-up migration.
+      `Review.userId NOT NULL` needs a backfill step if any deployed database has reviews.
+- [x] Commit the local-dev fixes: dotenv loaded first (`backend/src/index.js`), Vite proxy in
+      network mode.
+- [x] Stop committing `backend/generated/prisma`. It was stale; generate it at install/build instead.
+- [x] Fix the `express-rate-limit` IPv6 key warning and apply the limiter to `login`.
+- [ ] Remove internet dependencies (see §2.1).
+- [x] Add a `/health` endpoint, then a first `scripts/smoke-check.mjs` (login, catalogue, borrow, return).
+- [x] Security and correctness fixes found during the conversion: self-promotion to ADMIN through
+      `updateUser`, password change without the current password, loans/fines/reservations readable
+      by other users, late returns never fined, reviewers' emails public, a race on the last copy,
+      dates serialised as unparseable epoch strings (now a `DateTime` scalar), unescaped names in emails.
+- [x] Frontend typechecks again: hand-written stubs had replaced the real Apollo and React Router
+      types (33 errors); the frontend image now runs `tsc` before building.
+- [x] Convert the backend to TypeScript **[D2]** (tsc build, typed Prisma client, Dockerfile modelled on esignprep's).
+- [ ] Remove Capacitor (`android/`, `capacitor.config.ts`, `@capacitor/*`, `cap:*` and `android:*` scripts) **[D3]**.
+
+## 4. Phase 1: The installable appliance
+
+- [ ] Compose stack `db` + `api` + `web` (nginx single origin, esignprep's `nginx.conf` adapted:
+      `/graphql`, `/files`, `/api/uploads`, PWA headers, SPA fallback, large upload limit).
+- [ ] **Storage location.** `STORAGE_ROOT`, bind-mounted from a host path (default
+      `/srv/libroware/data`). The datacenter can put that path on SAN or NFS. Database data goes in
+      `/srv/libroware/db` the same way, so everything to back up sits in one place.
+- [ ] HTTPS per **[D1]**: certificate via DNS-01, served by the `web` container on 443 with 80 redirecting to it, renewed automatically.
+- [ ] `install.sh`: checks Docker, asks for the hostname, generates secrets into `.env`, starts the
+      stack, prints the URL and a **one-time setup code** (§5).
+- [ ] `update.sh` (pull or load new images, then restart; migrations apply on boot),
+      `backup.sh` / `restore.sh` (`pg_dump` plus storage archive), nightly backup container with retention.
+- [ ] Versioned images published by GitHub Actions to GHCR. An **offline bundle**
+      (`docker save` tarball + scripts) for VMs with no internet.
+
+## 5. Phase 2: Setup wizard and branding
+
+**First run.** While no institution is configured, every route redirects to `/setup`. The wizard
+asks for the **setup code** printed by `install.sh`, so nobody else on the LAN can claim the
+instance first. Once finished, it locks permanently.
+
+Wizard steps:
+
+1. **Identity.** Full name, short name, type (university, school, institute), address, contact,
+   **logo**, primary and accent colours (with a contrast check), default language (fr/en).
+2. **Library rules.** Loan period, maximum loans and renewals per **patron category**
+   (student, staff, teacher), reservation hold days, fine rate and currency (XAF default).
+3. **Academic structure** (can be skipped). Faculties, departments, programmes and levels,
+   used by student import and reports.
+4. **Administrator account.**
+5. **Review and finish.**
+
+**Branding everywhere.** A public `institution` query; CSS variables (shadcn tokens) built from the
+colours; PWA icons (192, 512, maskable, apple-touch, favicon) generated from the logo with
+`sharp`; a dynamic `/manifest.webmanifest` served by the API (name, short name, theme colour);
+page title, login and splash screens, emails, QR labels, printed credential slips, PDF watermark.
+Everything stays editable later in **Settings → Institution**. The hardcoded
+"Congo-Cameroon Interstate University" text is removed.
+
+## 6. Phase 3 & 4: Storage, e-books and imports
+
+### 6.1 Storage drivers
+A `StorageDriver` interface (`put`, `getStream(range)`, `delete`, `stat`) with three drivers:
+- **`local`** (default): files under `STORAGE_ROOT`.
+- **`cloudinary`**: the existing integration, kept and moved behind the interface.
+- **`s3`** (later): S3-compatible storage such as MinIO, for datacenters that run object storage.
+
+A `File` table records `driver`, `key`, `mime`, `size` and `sha256`. Covers, avatars, logos and
+e-book files all go through it. Switching drivers is a setting, and existing files keep the
+driver they were stored with.
+
+### 6.2 E-books
+- `Book.format`: `PHYSICAL | DIGITAL | BOTH`. A digital book has one or more files (PDF first,
+  EPUB next).
+- **Reader in the app.** PDF via pdf.js (esignprep's `PdfViewer`), EPUB via epub.js. Files
+  stream behind the auth check with short-lived tokens and range requests, so large books open
+  quickly.
+- **Per-book access policy:** read online only, or downloadable; optional watermark with the
+  reader's name and ID number. Reading progress and bookmarks are saved.
+- Large uploads stream to disk instead of being held in memory (esignprep's upload pattern).
+
+### 6.3 Import centre (admin)
+One flow for every import: **upload → detect columns → map columns (mapping saved for next
+time) → preview with per-row errors → dry run → run as a background job with progress →
+downloadable report** (created, updated, skipped, errors).
+
+- **Students and staff.** Excel/CSV, plus **PDF on a best-effort basis**. PDF tables come out
+  messy, so a PDF import always lands in the editable preview grid before anything is saved.
+  Records are matched on **student ID** (`matricule`), falling back to email, so re-importing
+  updates people instead of duplicating them. Fields: student ID, names, email
+  (optional), phone, faculty/department/level, patron category, card expiry.
+- **Logging in without email.** Login works with matricule or email. Default passwords follow the rule chosen at import **[D4]**.
+- **Year rollover.** Importing the new year's list can mark students who are missing from it
+  as inactive, after the admin confirms. Nothing is deleted.
+- **Book catalogue.** Excel/CSV, matched on ISBN.
+- **E-books in bulk.** A ZIP of files plus a spreadsheet linking each filename to its metadata
+  (or ISBN).
+- **Exports** of every list (CSV/XLSX).
+
+## 7. Phase 5: UI rebuild (shadcn, responsive per role)
+
+- Adopt shadcn/ui as esignprep does (`components.json`, new-york style, Radix, lucide, sonner)
+  and replace the hand-made `components/ui/*` one screen at a time.
+- Breakpoints: **mobile** < 640 px, **tablet** 640–1024 px, **desktop** ≥ 1024 px. Each feature
+  ships on all three in the same batch (Tok's parity rule).
+
+| Role | Primary device | Layout |
+|---|---|---|
+| **Student / staff** | phone | Bottom tab bar (Home, Catalogue, My books, E-books, Profile). Sidebar on tablet and desktop. |
+| **Librarian** | tablet at the desk | **Circulation desk** screen: scan a student card or book QR with the camera, then check out, return or renew in a couple of taps. Desktop works too. |
+| **Admin** | desktop | Sidebar plus data tables (sort, filter, bulk actions); import centre, settings, reports. Usable on tablet. |
+
+- Plain and simple: no decorative animation, no AI features. Dark mode and fr/en remain.
+- The Electron server-URL settings screen is shown only inside Electron, never in the web app.
+
+## 8. Phase 6: PWA
+
+- Dynamic manifest (§5) and a `sw.js` modelled on esignprep's: cache the app shell only, **never**
+  `/graphql` or `/files`, a new version waits and swaps while the app is in the background, and
+  the version number is bumped on every change.
+- `useInstall` (ported from esignprep): an **install prompt on the first visit**, which on Android
+  and desktop opens the native install dialog and on iOS opens a sheet with the
+  Share → Add to Home Screen steps. "Not now" is remembered.
+- The existing offline banner and offline mutation queue are kept.
+
+## 9. Later improvements
+
+In rough priority order:
+- **Copy-level tracking.** Each physical copy gets its own barcode, shelf location and condition,
+  replacing the current `quantity`/`available` counters. Real circulation and inventory need it.
+- Printable **library cards** with a QR code; batch printing after an import.
+- Reports (loans per faculty, most-read titles, overdue) with CSV/PDF export.
+- In-app notifications for "your reservation is ready", where email is not configured.
+- Public catalogue that can be browsed without logging in (a setting).
+- LDAP / Active Directory sign-in for institutions that already have a directory.
+- Multiple branches (campuses) within one institution.
+
+## 10. Decisions
+
+Settled 2026-12-08.
+
+- **[D1] HTTPS: the institution's domain + Let's Encrypt.** The school points a name (e.g.
+  `library.univ-x.cm`) at the VM's LAN IP in its DNS. The installer obtains a trusted certificate
+  through a **DNS-01 challenge**, so the VM never needs to be reachable from the internet, and
+  renews it automatically. Every phone trusts it with nothing to install. Requirement for the
+  institution: a domain it controls, with API access to its DNS provider (or manual TXT records).
+- **[D2] The backend becomes TypeScript** (as esignprep's is), converted in Phase 0 before the
+  big feature work.
+- **[D3] Capacitor is removed** (the PWA covers phones and tablets). **Electron is kept** as the
+  PC version; it loads the institution's server URL. Chrome and Edge can also install the PWA on
+  a PC, which may make Electron optional later.
+- **[D4] Students log in with their matricule** (email optional). At import, the admin sets the
+  **default password rule**: random by default, or a pattern built from tokens such as
+  `{MATRICULE}`, `{LASTNAME}`, `{FIRSTNAME}`, `{INITIALS}`, `{BIRTHYEAR}`, `{YEAR}`,
+  `{RANDOM4}`. A pattern made only of public details (matricule, names) is guessable by
+  classmates, so the UI warns when a pattern has no random or private part. Safeguards: the
+  password must be changed at first login, it **expires** after a configurable number of days
+  if unused, and logins are rate-limited. Credentials can be printed as branded slips or
+  exported to CSV for distribution.
+
+## 11. How we work
+
+- One phase at a time, each ending with the stack running from an empty database and the check
+  scripts passing.
+- Schema changes only through Prisma migrations.
+- Every feature ships on mobile, tablet and desktop in the same batch.
+- This file is updated as decisions are made and items ship.
