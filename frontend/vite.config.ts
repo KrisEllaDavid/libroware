@@ -39,7 +39,7 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 3000,
       proxy:
-        mode === "development"
+        mode === "development" || mode === "network"
           ? {
               "/api/graphql": {
                 target: "http://localhost:4000",

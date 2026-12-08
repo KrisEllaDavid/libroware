@@ -131,7 +131,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
               "h-10",
               error ? BAD : OK,
               icon && "pl-9",
-              trailing && "pr-10",
+              trailing ? "pr-10" : null,
               className
             )}
             {...rest}

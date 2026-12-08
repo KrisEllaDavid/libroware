@@ -8,7 +8,8 @@ RUN npm install
 
 COPY . .
 
-RUN npx vite build
+# tsc runs first (npm run build), so a type error fails the image instead of shipping.
+RUN npm run build
 
 # Production stage
 FROM nginx:stable-alpine

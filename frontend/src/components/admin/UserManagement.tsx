@@ -132,7 +132,7 @@ const UserManagement: React.FC = () => {
             if (searchTerm.trim() === '') {
               setUsers(data.users);
             } else {
-              const filtered = data.users.filter(user =>
+              const filtered = data.users.filter((user: User) =>
                 user.firstName.toLowerCase().includes(searchTerm.toLowerCase()) ||
                 user.lastName.toLowerCase().includes(searchTerm.toLowerCase()) ||
                 user.email.toLowerCase().includes(searchTerm.toLowerCase())
