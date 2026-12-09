@@ -186,6 +186,7 @@ export const borrowResolvers = {
 
         const book = await tx.book.findUnique({ where: { id: input.bookId } });
         if (!book || book.deletedAt) throw userError("Book not found");
+        if (book.format === "DIGITAL") throw userError("This is an e-book: open it from the catalogue to read it");
 
         // Conditional decrement: two requests racing for the last copy cannot
         // both succeed, which a read-then-write check allowed.

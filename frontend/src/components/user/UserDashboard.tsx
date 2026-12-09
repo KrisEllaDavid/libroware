@@ -10,6 +10,7 @@ import BorrowStatistics from "./BorrowStatistics";
 import UserBookView from "./UserBookView";
 import UserReservations from "./UserReservations";
 import UserFines from "./UserFines";
+import ContinueReading from "./ContinueReading";
 import { GET_USER_FINES } from "../../graphql/queries";
 import {
   Button,
@@ -267,6 +268,8 @@ const UserDashboard: React.FC = () => {
                 )}
               </div>
             )}
+
+            <ContinueReading />
 
             {userStats.favoriteCategory && (
               <Card>

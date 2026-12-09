@@ -28,6 +28,7 @@ import { startScheduler } from "./services/scheduler.js";
 import { webManifest } from "./services/branding.js";
 import { getInstitution } from "./services/institution.js";
 import { adoptLegacyFiles } from "./services/storage/adopt.js";
+import { ebookUploads } from "./services/ebooks/upload.js";
 import { startRemoteCopier } from "./services/storage/remote.js";
 import { fileRoute } from "./services/storage/serve.js";
 
@@ -133,22 +134,27 @@ async function main(): Promise<void> {
   });
   await server.start();
 
+  const apiCors = cors((req, callback) => {
+    // No Origin header: curl, health checks, server-to-server.
+    const origin = req.headers.origin;
+    const allowed =
+      !origin || config.allowedOrigins.includes(origin) || isSameOrigin(req as Request, origin);
+    if (!allowed) return callback(new Error(`CORS: origin '${origin}' not allowed`));
+    callback(null, {
+      origin: true,
+      credentials: true,
+      allowedHeaders: ["Content-Type", "Authorization", "apollo-require-preflight"],
+      methods: ["GET", "POST", "OPTIONS"],
+      maxAge: 86_400,
+    });
+  });
+
+  // E-book files, streamed to disk (the web app calls /api/uploads/...).
+  app.use("/uploads", apiCors, globalLimiter, ebookUploads(db));
+
   app.use(
     "/graphql",
-    cors((req, callback) => {
-      // No Origin header: curl, health checks, server-to-server.
-      const origin = req.headers.origin;
-      const allowed =
-        !origin || config.allowedOrigins.includes(origin) || isSameOrigin(req as Request, origin);
-      if (!allowed) return callback(new Error(`CORS: origin '${origin}' not allowed`));
-      callback(null, {
-        origin: true,
-        credentials: true,
-        allowedHeaders: ["Content-Type", "Authorization", "apollo-require-preflight"],
-        methods: ["GET", "POST", "OPTIONS"],
-        maxAge: 86_400,
-      });
-    }),
+    apiCors,
     express.json({ limit: "50mb" }),
     globalLimiter,
     // Records the acting user for the audit log on every write in this request.

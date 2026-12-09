@@ -400,6 +400,9 @@ const PendingRequests: React.FC = () => {
     fetchPolicy: "network-only",
   });
 
+  // An e-book only has no copies to hand over: it is read in the app.
+  const lendable = (bookResults?.books ?? []).filter((b: any) => b.format !== "DIGITAL");
+
   const [createBorrow, { loading: checkoutLoading }] = useMutation(CREATE_BORROW, {
     onCompleted: (d) => {
       addToast(`"${d.createBorrow.book.title}" checked out successfully`, "success");
@@ -856,9 +859,9 @@ const PendingRequests: React.FC = () => {
                   onClear={() => setBookSearch("")}
                   placeholder="Search by title"
                 />
-                {bookResults?.books?.length > 0 && (
+                {lendable.length > 0 && (
                   <ul className="mt-2 max-h-44 divide-y divide-gray-100 overflow-y-auto overscroll-contain rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
-                    {bookResults.books.map((b: any) => (
+                    {lendable.map((b: any) => (
                       <li key={b.id}>
                         <button
                           type="button"

@@ -9,6 +9,7 @@ import {
 } from "../../services/attempts.js";
 import { checkAcademicLinks } from "../../services/academicStructure.js";
 import { photoUrl } from "../../services/avatars.js";
+import { forgetReaderCopies } from "../../services/ebooks/access.js";
 import { deleteFile } from "../../services/storage/files.js";
 import { getInstitution } from "../../services/institution.js";
 import { HELD_STATUSES, getLoanRule } from "../../services/loanRules.js";
@@ -378,6 +379,7 @@ export const userResolvers = {
         return tx.user.delete({ where: { id } });
       });
       await deleteFile(ctx.prisma, user.photoFileId);
+      await forgetReaderCopies(id);
       return deleted;
     },
   },

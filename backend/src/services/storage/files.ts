@@ -11,13 +11,23 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { readdir, rm, stat } from "node:fs/promises";
+import path from "node:path";
 import type { FileKind, StoredFile } from "@prisma/client";
+import { config } from "../../config.js";
 import type { Db } from "../../db.js";
+import { forgetStampedCopies } from "../ebooks/access.js";
 import { getInstitution } from "../institution.js";
 import { availableDrivers, driverFor } from "./drivers.js";
 
-const FOLDERS: Record<FileKind, string> = { COVER: "covers", PHOTO: "photos", LOGO: "branding" };
-const EXTENSIONS: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+const FOLDERS: Record<FileKind, string> = { COVER: "covers", PHOTO: "photos", LOGO: "branding", EBOOK: "ebooks" };
+const EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "application/pdf": "pdf",
+  "application/epub+zip": "epub",
+};
 
 /** Where a stored file is served. */
 export const fileUrl = (id: string) => `/files/${id}`;
@@ -51,6 +61,21 @@ async function removeBytes(file: Pick<StoredFile, "driver" | "key">): Promise<vo
   }
 }
 
+/** Leftovers of uploads cut off before they were checked (STORAGE_ROOT/tmp). */
+export async function sweepUploads(): Promise<number> {
+  const dir = path.join(config.storageRoot, "tmp");
+  const names = await readdir(dir).catch(() => [] as string[]);
+  let removed = 0;
+  for (const name of names) {
+    const info = await stat(path.join(dir, name)).catch(() => null);
+    if (info && Date.now() - info.mtimeMs > 86_400_000) {
+      await rm(path.join(dir, name), { force: true });
+      removed++;
+    }
+  }
+  return removed;
+}
+
 /**
  * Deletes a file: the row (whatever pointed at it is cleared by its foreign
  * key), then the bytes. Call it outside transactions, after the change that
@@ -63,7 +88,10 @@ export async function deleteFile(db: Db, id: string | null | undefined): Promise
     if ((err as { code?: string }).code === "P2025") return null;
     throw err;
   });
-  if (file) await removeBytes(file);
+  if (!file) return;
+  await removeBytes(file);
+  // Readers' stamped copies of an e-book go with it.
+  if (file.kind === "EBOOK") await forgetStampedCopies(file.id);
 }
 
 /**
@@ -100,6 +128,7 @@ export async function sweepOrphans(db: Db): Promise<number> {
       bookCover: { is: null },
       userPhoto: { is: null },
       institutionLogo: { is: null },
+      ebookFile: { is: null },
     },
     select: { id: true },
     take: 200,

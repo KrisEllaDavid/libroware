@@ -81,6 +81,71 @@ enum MemberTextField {
   ORGANISATION
 }
 
+"Print copies, an e-book, or both."
+enum BookFormat {
+  PHYSICAL
+  DIGITAL
+  BOTH
+}
+
+"What readers may do with a book's e-book."
+enum EbookAccess {
+  "Read in the app only."
+  ONLINE
+  "Read in the app, or download a copy."
+  DOWNLOAD
+}
+
+enum EbookFormat {
+  PDF
+  EPUB
+}
+
+"One file of a book's e-book: the whole book, or a volume of it."
+type EbookFile {
+  id: ID!
+  book: Book!
+  format: EbookFormat!
+  "Shown to readers when a book has several files, e.g. Volume 2."
+  label: String
+  "The name it was uploaded under. Library staff only."
+  fileName: String
+  pageCount: Int
+  "In bytes."
+  size: Float!
+  createdAt: DateTime!
+  "Where the signed-in reader is in it."
+  myProgress: ReadingProgress
+  myBookmarks: [Bookmark!]!
+}
+
+type ReadingProgress {
+  ebookFile: EbookFile!
+  "A page number in a PDF."
+  position: String!
+  "How far through, from 0 to 1."
+  fraction: Float!
+  updatedAt: DateTime!
+}
+
+type Bookmark {
+  id: ID!
+  "A page number in a PDF."
+  position: String!
+  label: String!
+  createdAt: DateTime!
+}
+
+"""
+A link that streams an e-book file to the reader who opened it. It works for
+12 hours for reading, 10 minutes for a download, and is checked again on every
+request.
+"""
+type EbookLink {
+  url: String!
+  expiresAt: DateTime!
+}
+
 type Book {
   id: ID!
   title: String!
@@ -93,8 +158,15 @@ type Book {
   """
   coverImage: String
   pageCount: Int!
+  format: BookFormat!
+  "Print copies; 0 for an e-book only."
   quantity: Int!
   available: Int!
+  ebookAccess: EbookAccess!
+  "Every page of the e-book carries the reader's name and ID number."
+  watermark: Boolean!
+  "Oldest first."
+  ebooks: [EbookFile!]!
   authors: [Author!]!
   categories: [Category!]!
   borrows: [Borrow!]!
@@ -508,7 +580,11 @@ input BookCreateInput {
   publishedAt: String!
   coverImage: String
   pageCount: Int!
+  "Ignored for an e-book only, which has no copies."
   quantity: Int!
+  format: BookFormat
+  ebookAccess: EbookAccess
+  watermark: Boolean
   authorIds: [ID!]
   categoryIds: [ID!]
 }
@@ -520,8 +596,12 @@ input BookUpdateInput {
   publishedAt: String
   coverImage: String
   pageCount: Int
+  "Copies on loan stay on loan: a change adds to or takes from those on the shelf."
   quantity: Int
   available: Int
+  format: BookFormat
+  ebookAccess: EbookAccess
+  watermark: Boolean
   authorIds: [ID!]
   categoryIds: [ID!]
 }
@@ -590,6 +670,10 @@ type Query {
   academicStructure: AcademicStructure!
   "Admins."
   storageStatus: StorageStatus!
+  "An e-book file the signed-in person may read."
+  ebookFile(id: ID!): EbookFile
+  "The signed-in reader's e-books, most recently read first."
+  continueReading(take: Int): [ReadingProgress!]!
 
   # Book queries
   book(id: ID!): Book
@@ -720,6 +804,17 @@ type Mutation {
   setStorageDriver(driver: StorageDriver!): StorageStatus!
   "Admins. Copies covers and photos at outside addresses now, instead of waiting for the next run."
   copyRemoteImages: CopyRemoteResult!
+
+  # E-books (files are added with POST /uploads/ebooks/<book id>)
+  "A link to read the file, or to download it when the book allows."
+  openEbook(id: ID!, download: Boolean): EbookLink!
+  saveReadingProgress(ebookFileId: ID!, position: String!, fraction: Float!): ReadingProgress!
+  addBookmark(ebookFileId: ID!, position: String!, label: String!): Bookmark!
+  removeBookmark(id: ID!): Boolean!
+  "Library staff."
+  updateEbookFile(id: ID!, label: String): EbookFile!
+  "Library staff. Readers' progress and bookmarks in it go too."
+  removeEbookFile(id: ID!): Book!
 
   # Fine mutations
   waiveFine(borrowId: ID!): Fine!

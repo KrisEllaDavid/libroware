@@ -55,6 +55,7 @@ export const reservationResolvers = {
       const { userId } = requireUser(ctx);
       const book = await ctx.prisma.book.findUnique({ where: { id: bookId } });
       if (!book || book.deletedAt) throw userError("Book not found");
+      if (book.format === "DIGITAL") throw userError("This is an e-book: open it from the catalogue to read it");
       if (book.available > 0) throw userError("Book is currently available — borrow it directly");
 
       const existing = await ctx.prisma.reservation.findFirst({

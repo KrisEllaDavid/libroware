@@ -252,6 +252,25 @@ export const GET_USER = gql`
 `;
 
 // Book Queries
+
+/** How a book is held, and its e-book files as staff see them. */
+export const BOOK_FORMAT_FIELDS = gql`
+  fragment BookFormatFields on Book {
+    format
+    ebookAccess
+    watermark
+    ebooks {
+      id
+      format
+      label
+      fileName
+      pageCount
+      size
+      createdAt
+    }
+  }
+`;
+
 export const GET_BOOKS = gql`
   query GetBooks($skip: Int, $take: Int, $searchTitle: String) {
     booksCount(searchTitle: $searchTitle)
@@ -273,8 +292,10 @@ export const GET_BOOKS = gql`
         id
         name
       }
+      ...BookFormatFields
     }
   }
+  ${BOOK_FORMAT_FIELDS}
 `;
 
 export const GET_BOOK_BY_ISBN = gql`
@@ -296,6 +317,8 @@ export const GET_BOOK_BY_ISBN_FULL = gql`
       quantity
       available
       coverImage
+      format
+      ebooks { id label }
       authors { id name }
       categories { id name }
     }
@@ -488,4 +511,82 @@ export const BOOK_REVIEWS = gql`
       updatedAt
     }
   }
+`;
+
+// E-books
+
+/** One e-book file, with where the reader is in it and their bookmarks. */
+export const GET_EBOOK_FILE = gql`
+  query GetEbookFile($id: ID!) {
+    ebookFile(id: $id) {
+      id
+      format
+      label
+      pageCount
+      myProgress {
+        position
+        fraction
+        updatedAt
+      }
+      myBookmarks {
+        id
+        position
+        label
+        createdAt
+      }
+      book {
+        id
+        title
+        coverImage
+        format
+        ebookAccess
+        watermark
+        authors {
+          id
+          name
+        }
+        ebooks {
+          id
+          label
+          pageCount
+        }
+      }
+    }
+  }
+`;
+
+/** The e-books the signed-in reader has open, most recent first. */
+export const CONTINUE_READING = gql`
+  query ContinueReading($take: Int) {
+    continueReading(take: $take) {
+      position
+      fraction
+      updatedAt
+      ebookFile {
+        id
+        label
+        pageCount
+        book {
+          id
+          title
+          coverImage
+          authors {
+            id
+            name
+          }
+        }
+      }
+    }
+  }
+`;
+
+/** A book's format and e-book files, for the staff book form. */
+export const GET_BOOK_EBOOKS = gql`
+  query GetBookEbooks($id: ID!) {
+    book(id: $id) {
+      id
+      ...BookFormatFields
+    }
+  }
+  ${BOOK_FORMAT_FIELDS}
 `;

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, Suspense, lazy } from "react";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { useQuery } from "@apollo/client";
 import AdminPanel from "./components/AdminPanel";
@@ -22,6 +22,10 @@ import { InstitutionProvider, useInstitution } from "./context/InstitutionContex
 import SetupWizard from "./components/setup/SetupWizard";
 import { GET_SETUP_STATUS } from "./graphql/queries";
 import NotificationsPage from "./components/NotificationsPage";
+import { Spinner } from "./components/ui";
+
+// pdf.js is most of a megabyte: loaded when someone opens a book, not with the app.
+const ReaderPage = lazy(() => import("./components/reader/ReaderPage"));
 
 // Electron: listen for navigate events from main process (e.g. open Settings)
 const useElectronNav = () => {
@@ -104,6 +108,20 @@ const AppContent: React.FC = () => {
                 }
               />
               <Route path="/books" element={<UserBookView />} />
+              <Route
+                path="/read/:id"
+                element={
+                  <Suspense
+                    fallback={
+                      <div className="flex h-[60vh] items-center justify-center">
+                        <Spinner size={28} className="text-emerald-600" />
+                      </div>
+                    }
+                  >
+                    <ReaderPage />
+                  </Suspense>
+                }
+              />
               <Route path="/notifications" element={<NotificationsPage />} />
               <Route path="/about" element={<AboutPage />} />
               <Route path="/electron-settings" element={<ElectronSettings />} />

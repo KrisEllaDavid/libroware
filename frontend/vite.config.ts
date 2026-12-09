@@ -41,9 +41,10 @@ export default defineConfig(({ mode }) => {
       proxy:
         mode === "development" || mode === "network"
           ? {
-              "/api/graphql": {
+              // As nginx does: /api/graphql, /api/uploads/... map onto the API's root.
+              "/api": {
                 target: "http://localhost:4000",
-                rewrite: (p) => p.replace(/^\/api\/graphql/, "/graphql"),
+                rewrite: (p) => p.replace(/^\/api/, ""),
                 changeOrigin: true,
               },
               // Uploaded files and the manifest built from the institution's settings.

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useQuery } from "@apollo/client";
+import { useTranslation } from "react-i18next";
 import { useMutation, useLazyQuery } from "@apollo/client/react";
 import { GET_BOOKS, GET_AUTHORS, GET_CATEGORIES, GET_BOOK_BY_ISBN } from "../../graphql/queries";
 import {
@@ -18,6 +19,8 @@ import { useToast } from "../../context/ToastContext";
 import BookQRModal from "./BookQRModal";
 import QRLabelSheet from "./QRLabelSheet";
 import ISBNLookup from "./ISBNLookup";
+import EbookFiles from "./EbookFiles";
+import type { BookFormat, EbookAccess, EbookFile } from "../../types";
 import Pagination from "../common/Pagination";
 import {
   Alert,
@@ -25,12 +28,15 @@ import {
   Button,
   Card,
   CardHeader,
+  Checkbox,
   EmptyState,
   ErrorState,
   IconButton,
   PageHeader,
   RowActions,
   SearchInput,
+  Segmented,
+  Select,
   StackedMeta,
   Table,
   TableMessage,
@@ -66,6 +72,10 @@ interface Book {
   available: number;
   authors: Author[];
   categories: Category[];
+  format: BookFormat;
+  ebookAccess: EbookAccess;
+  watermark: boolean;
+  ebooks: EbookFile[];
 }
 
 interface BookFormData {
@@ -78,6 +88,9 @@ interface BookFormData {
   quantity: number;
   authorIds: string[];
   categoryIds: string[];
+  format: BookFormat;
+  ebookAccess: EbookAccess;
+  watermark: boolean;
 }
 
 const ISBN_REGEX = /^(?:\d{9}[\dXx]|\d{13})$/;
@@ -92,9 +105,13 @@ const initialFormData: BookFormData = {
   quantity: 1,
   authorIds: [],
   categoryIds: [],
+  format: "PHYSICAL",
+  ebookAccess: "ONLINE",
+  watermark: true,
 };
 
 const BookManagement: React.FC = () => {
+  const { t } = useTranslation();
   const [books, setBooks] = useState<Book[]>([]);
   const [formData, setFormData] = useState<BookFormData>(initialFormData);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof BookFormData, string>>>({});
@@ -256,7 +273,8 @@ const BookManagement: React.FC = () => {
       errors.pageCount = "Page count must be at least 1";
     }
 
-    if (!data.quantity || data.quantity < 1) {
+    // An e-book only has no copies to count.
+    if (data.format !== "DIGITAL" && (!data.quantity || data.quantity < 1)) {
       errors.quantity = "Quantity must be at least 1";
     }
 
@@ -328,7 +346,12 @@ const BookManagement: React.FC = () => {
     setFieldErrors({});
 
     const year = parseInt(formData.publishedAt, 10);
-    let input = { ...formData, isbn: formData.isbn.replace(/[-\s]/g, ""), publishedAt: `${year}-01-01` };
+    let input = {
+      ...formData,
+      isbn: formData.isbn.replace(/[-\s]/g, ""),
+      publishedAt: `${year}-01-01`,
+      quantity: formData.format === "DIGITAL" ? 0 : formData.quantity,
+    };
 
     try {
       if (isEditing && selectedBookId) {
@@ -400,6 +423,9 @@ const BookManagement: React.FC = () => {
       quantity: book.quantity,
       authorIds: book.authors.map((author) => author.id),
       categoryIds: book.categories.map((category) => category.id),
+      format: book.format,
+      ebookAccess: book.ebookAccess,
+      watermark: book.watermark,
     });
 
     setIsFormModalOpen(true);
@@ -633,15 +659,31 @@ const BookManagement: React.FC = () => {
                             <p className="break-words font-medium text-gray-900 dark:text-white">
                               {book.title}
                             </p>
+                            {book.format !== "PHYSICAL" && (
+                              <Tag
+                                tone={book.ebooks.length > 0 ? "brand" : "warning"}
+                                size="sm"
+                                icon="file"
+                                className="mt-1"
+                              >
+                                {book.ebooks.length === 0
+                                  ? t("ebooks.tagNoFile")
+                                  : book.format === "BOTH"
+                                  ? t("ebooks.tagBoth")
+                                  : t("ebooks.tag")}
+                              </Tag>
+                            )}
                             <StackedMeta showBelow="md">
                               {authorNames || "Unknown author"}
                             </StackedMeta>
                             <StackedMeta showBelow="sm" label="ISBN">
                               {book.isbn}
                             </StackedMeta>
-                            <StackedMeta showBelow="sm">
-                              {book.available} of {book.quantity} available
-                            </StackedMeta>
+                            {book.format !== "DIGITAL" && (
+                              <StackedMeta showBelow="sm">
+                                {book.available} of {book.quantity} available
+                              </StackedMeta>
+                            )}
                           </div>
                         </div>
                       </TD>
@@ -672,19 +714,27 @@ const BookManagement: React.FC = () => {
                       {/* Availability, not two bare integers. "3 / 12" plus a
                           tone tells you at a glance whether a title is out. */}
                       <TD hideBelow="sm" align="right">
-                        <span
-                          data-numeric
-                          className={
-                            book.available === 0
-                              ? "font-semibold text-red-600 dark:text-red-400"
-                              : "font-medium text-gray-700 dark:text-gray-200"
-                          }
-                        >
-                          {book.available}
-                          <span className="text-gray-400"> / {book.quantity}</span>
-                        </span>
-                        {out > 0 && (
-                          <p className="mt-0.5 text-2xs text-gray-400">{out} on loan</p>
+                        {book.format === "DIGITAL" ? (
+                          <span className="text-xs text-gray-400">
+                            {t("ebooks.files", { count: book.ebooks.length })}
+                          </span>
+                        ) : (
+                          <>
+                            <span
+                              data-numeric
+                              className={
+                                book.available === 0
+                                  ? "font-semibold text-red-600 dark:text-red-400"
+                                  : "font-medium text-gray-700 dark:text-gray-200"
+                              }
+                            >
+                              {book.available}
+                              <span className="text-gray-400"> / {book.quantity}</span>
+                            </span>
+                            {out > 0 && (
+                              <p className="mt-0.5 text-2xs text-gray-400">{out} on loan</p>
+                            )}
+                          </>
                         )}
                       </TD>
 
@@ -728,7 +778,15 @@ const BookManagement: React.FC = () => {
       {/* Add/Edit Book Modal */}
       <Modal
         isOpen={isFormModalOpen}
-        title={isEditing ? (justCreated ? "Book Created — Add a Cover (optional)" : "Edit Book") : "Add New Book"}
+        title={
+          isEditing
+            ? justCreated
+              ? formData.format === "PHYSICAL"
+                ? "Book Created — Add a Cover (optional)"
+                : t("ebooks.createdTitle")
+              : "Edit Book"
+            : "Add New Book"
+        }
         onCancel={() => {
           setIsFormModalOpen(false);
           resetForm();
@@ -744,7 +802,9 @@ const BookManagement: React.FC = () => {
         <div className="space-y-4">
           {justCreated && (
             <Alert tone="success" title="Book created">
-              Upload a cover image below, or choose Done to finish.
+              {formData.format === "PHYSICAL"
+                ? "Upload a cover image below, or choose Done to finish."
+                : t("ebooks.createdHint")}
             </Alert>
           )}
           {/* ISBN auto-fill — only shown when creating a new book */}
@@ -856,17 +916,41 @@ const BookManagement: React.FC = () => {
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <FloatingInput
-              id="quantity"
-              name="quantity"
-              label="Quantity"
-              type="number"
-              value={formData.quantity.toString()}
-              onChange={handleInputChange}
-              required
-              error={fieldErrors.quantity}
+          <div>
+            <p className="mb-1.5 block text-[0.8125rem] font-medium text-gray-700 dark:text-gray-300">
+              {t("ebooks.formatLabel")}
+            </p>
+            <Segmented<BookFormat>
+              options={[
+                { value: "PHYSICAL", label: t("ebooks.formatPhysical") },
+                { value: "DIGITAL", label: t("ebooks.formatDigital") },
+                { value: "BOTH", label: t("ebooks.formatBoth") },
+              ]}
+              value={formData.format}
+              onChange={(format) =>
+                setFormData((prev) => ({
+                  ...prev,
+                  format,
+                  // Coming back from e-book only, where it was 0.
+                  quantity: format !== "DIGITAL" && prev.quantity < 1 ? 1 : prev.quantity,
+                }))
+              }
             />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {formData.format !== "DIGITAL" && (
+              <FloatingInput
+                id="quantity"
+                name="quantity"
+                label={formData.format === "BOTH" ? t("ebooks.printedCopies") : "Quantity"}
+                type="number"
+                value={formData.quantity.toString()}
+                onChange={handleInputChange}
+                required
+                error={fieldErrors.quantity}
+              />
+            )}
             <div>
               <p className="mb-1.5 block text-[0.8125rem] font-medium text-gray-700 dark:text-gray-300">
                 Cover image
@@ -909,6 +993,32 @@ const BookManagement: React.FC = () => {
               )}
             </div>
           </div>
+
+          {formData.format !== "PHYSICAL" && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <Select
+                label={t("ebooks.accessLabel")}
+                value={formData.ebookAccess}
+                onChange={(e) =>
+                  setFormData((prev) => ({ ...prev, ebookAccess: e.target.value as EbookAccess }))
+                }
+              >
+                <option value="ONLINE">{t("ebooks.accessOnline")}</option>
+                <option value="DOWNLOAD">{t("ebooks.accessDownload")}</option>
+              </Select>
+              <Checkbox
+                className="md:pt-7"
+                label={t("ebooks.watermarkLabel")}
+                description={t("ebooks.watermarkHint")}
+                checked={formData.watermark}
+                onChange={(e) => setFormData((prev) => ({ ...prev, watermark: e.target.checked }))}
+              />
+            </div>
+          )}
+
+          {isEditing && selectedBookId && formData.format !== "PHYSICAL" && (
+            <EbookFiles bookId={selectedBookId} formFormat={formData.format} />
+          )}
 
           <div>
             <p className="mb-1.5 block text-[0.8125rem] font-medium text-gray-700 dark:text-gray-300">

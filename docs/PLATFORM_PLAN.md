@@ -256,6 +256,19 @@ Progress:
       clears nothing). Photos and a logo stored by earlier versions are adopted at start-up
       where they are. Files nothing points at are removed after a day. The Cloudinary driver
       has not yet been run against a real Cloudinary account.
+- [x] E-books, PDF (2026-12-09). A book is print, e-book or both (`Book.format`); an
+      e-book only has no copies, and cannot be borrowed or reserved. Staff upload one PDF per
+      book or per volume from the book form (up to 200 MB each, streamed to disk, checked for
+      a real PDF and refused if it is password-locked), name each file, and choose whether
+      readers may download it and whether each copy carries the reader's name. Members open
+      it from the catalogue in a pdf.js reader (`/read/<file>`) that loads by range request
+      (a 3 MB book opened on about 330 KB), with page jump, zoom, rotation, fold-out pages
+      fitted to the screen, a volume switcher, bookmarks, a download button when allowed,
+      and their place saved and offered under **Continue reading** on their dashboard. Files
+      stream through `/files/<id>` with a link signed for that reader (12 hours to read, 10
+      minutes to download), and access is checked again on every request. A watermarked book
+      is stamped once per reader (name and matricule across each page, the institution and
+      reader in the footer) and the copy cached for 30 days. EPUB is next.
 
 ## 7. Phase 5: UI rebuild (shadcn, responsive per role)
 

@@ -10,6 +10,7 @@ import { DateTimeScalar } from "../scalars.js";
 import { academicResolvers } from "./academic.js";
 import { analyticsResolvers } from "./analytics.js";
 import { bookResolvers } from "./book.js";
+import { ebookResolvers } from "./ebook.js";
 import { borrowResolvers } from "./borrow.js";
 import { authorResolvers, categoryResolvers } from "./catalog.js";
 import { fineResolvers } from "./fine.js";
@@ -38,6 +39,7 @@ const modules: ResolverMap[] = [
   notificationResolvers,
   academicResolvers,
   storageResolvers,
+  ebookResolvers,
 ];
 
 function merge(maps: ResolverMap[]): ResolverMap {

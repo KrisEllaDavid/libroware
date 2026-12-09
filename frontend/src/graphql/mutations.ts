@@ -1,5 +1,5 @@
 import { gql } from '@apollo/client';
-import { ACADEMIC_STRUCTURE_FIELDS, INSTITUTION_FIELDS, MEMBER_RECORD_FIELDS, STORAGE_STATUS_FIELDS } from './queries';
+import { ACADEMIC_STRUCTURE_FIELDS, BOOK_FORMAT_FIELDS, INSTITUTION_FIELDS, MEMBER_RECORD_FIELDS, STORAGE_STATUS_FIELDS } from './queries';
 
 // User Mutations
 export const CREATE_USER = gql`
@@ -101,8 +101,10 @@ export const CREATE_BOOK = gql`
         id
         name
       }
+      ...BookFormatFields
     }
   }
+  ${BOOK_FORMAT_FIELDS}
 `;
 
 export const UPDATE_BOOK = gql`
@@ -125,8 +127,10 @@ export const UPDATE_BOOK = gql`
         id
         name
       }
+      ...BookFormatFields
     }
   }
+  ${BOOK_FORMAT_FIELDS}
 `;
 
 export const DELETE_BOOK = gql`
@@ -458,4 +462,62 @@ export const LOGOUT = gql`
   mutation Logout {
     logout
   }
+`;
+
+// E-books
+
+/** A link that streams the file to this reader: inline to read, or as a download. */
+export const OPEN_EBOOK = gql`
+  mutation OpenEbook($id: ID!, $download: Boolean) {
+    openEbook(id: $id, download: $download) {
+      url
+      expiresAt
+    }
+  }
+`;
+
+export const SAVE_READING_PROGRESS = gql`
+  mutation SaveReadingProgress($ebookFileId: ID!, $position: String!, $fraction: Float!) {
+    saveReadingProgress(ebookFileId: $ebookFileId, position: $position, fraction: $fraction) {
+      position
+      fraction
+      updatedAt
+    }
+  }
+`;
+
+export const ADD_BOOKMARK = gql`
+  mutation AddBookmark($ebookFileId: ID!, $position: String!, $label: String!) {
+    addBookmark(ebookFileId: $ebookFileId, position: $position, label: $label) {
+      id
+      position
+      label
+      createdAt
+    }
+  }
+`;
+
+export const REMOVE_BOOKMARK = gql`
+  mutation RemoveBookmark($id: ID!) {
+    removeBookmark(id: $id)
+  }
+`;
+
+export const UPDATE_EBOOK_FILE = gql`
+  mutation UpdateEbookFile($id: ID!, $label: String) {
+    updateEbookFile(id: $id, label: $label) {
+      id
+      label
+    }
+  }
+`;
+
+export const REMOVE_EBOOK_FILE = gql`
+  mutation RemoveEbookFile($id: ID!) {
+    removeEbookFile(id: $id) {
+      id
+      ...BookFormatFields
+    }
+  }
+  ${BOOK_FORMAT_FIELDS}
 `;

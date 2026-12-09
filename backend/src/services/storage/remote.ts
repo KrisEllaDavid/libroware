@@ -20,7 +20,8 @@ import type { Db } from "../../db.js";
 import { photoJpeg } from "../avatars.js";
 import { coverJpeg } from "../covers.js";
 import { MAX_IMAGE_BYTES, MAX_PIXELS } from "../images.js";
-import { deleteFile, saveFile, sweepOrphans } from "./files.js";
+import { sweepStampedCopies } from "../ebooks/access.js";
+import { deleteFile, saveFile, sweepOrphans, sweepUploads } from "./files.js";
 
 const BATCH = 25;
 const FETCH_TIMEOUT_MS = 15_000;
@@ -194,7 +195,10 @@ export function startRemoteCopier(db: Db): void {
     copyRemoteImages(db)
       .then(report)
       .catch((err: unknown) => console.error("[storage] copying outside images failed:", (err as Error).message));
-    sweepOrphans(db).catch((err: unknown) => console.error("[storage] sweeping orphans failed:", (err as Error).message));
+    // Housekeeping: files nothing uses, uploads cut off, stamped copies nobody reads.
+    Promise.all([sweepOrphans(db), sweepUploads(), sweepStampedCopies()]).catch((err: unknown) =>
+      console.error("[storage] housekeeping failed:", (err as Error).message),
+    );
   };
   setTimeout(tick, 60_000).unref();
   setInterval(tick, INTERVAL_MS).unref();

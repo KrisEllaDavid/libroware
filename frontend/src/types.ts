@@ -22,6 +22,47 @@ export interface Book {
   available: number;
   authors: Author[];
   categories: Category[];
+  format?: BookFormat;
+  ebookAccess?: EbookAccess;
+  watermark?: boolean;
+  ebooks?: EbookFile[];
+}
+
+/** Printed copies, an e-book, or both. */
+export type BookFormat = 'PHYSICAL' | 'DIGITAL' | 'BOTH';
+/** Whether readers may download a copy, or only read it in the app. */
+export type EbookAccess = 'ONLINE' | 'DOWNLOAD';
+
+/** One file of a book's e-book: the whole book, or one volume of it. */
+export interface EbookFile {
+  id: string;
+  format: 'PDF' | 'EPUB';
+  /** Shown to readers when a book has several files, e.g. Volume 2. */
+  label: string | null;
+  /** The name it was uploaded under. Staff only; null for members. */
+  fileName?: string | null;
+  pageCount: number | null;
+  /** In bytes. */
+  size?: number;
+  createdAt?: string;
+  myProgress?: ReadingProgress | null;
+  myBookmarks?: Bookmark[];
+}
+
+export interface ReadingProgress {
+  /** A page number, for a PDF. */
+  position: string;
+  /** How far through, 0 to 1. */
+  fraction: number;
+  updatedAt: string;
+  ebookFile?: EbookFile & { book: Pick<Book, 'id' | 'title' | 'coverImage' | 'authors'> };
+}
+
+export interface Bookmark {
+  id: string;
+  position: string;
+  label: string;
+  createdAt: string;
 }
 
 export type Role = 'USER' | 'LIBRARIAN' | 'ADMIN';

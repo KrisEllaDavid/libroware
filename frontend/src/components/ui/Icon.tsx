@@ -66,7 +66,9 @@ export type IconName =
   | "mail"
   | "lock"
   | "wifiOff"
-  | "sparkle";
+  | "sparkle"
+  | "rotate"
+  | "file";
 
 const PATHS: Record<IconName, React.ReactNode> = {
   book: <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H18a1 1 0 0 1 1 1v12.5M4 5.5V18a2 2 0 0 0 2 2h13M4 5.5C4 6.33 4.67 7 5.5 7H19" />,
@@ -270,6 +272,13 @@ const PATHS: Record<IconName, React.ReactNode> = {
   ),
   wifiOff: <path d="M3.8 3.8l16.4 16.4M8.4 15.2a5 5 0 0 1 5.4-1M5 11.6a10 10 0 0 1 3.2-2M19 11.6a10 10 0 0 0-6.6-2.6M12 19h.01" />,
   sparkle: <path d="M12 3.6 13.7 9l5.4 1.7-5.4 1.7L12 17.8l-1.7-5.4L4.9 10.7 10.3 9Z" />,
+  rotate: <path d="M19.6 12a7.6 7.6 0 1 1-2.3-5.4M19.6 4v4.4h-4.4" />,
+  file: (
+    <>
+      <path d="M13.8 3.6H7.2a1.6 1.6 0 0 0-1.6 1.6v13.6a1.6 1.6 0 0 0 1.6 1.6h9.6a1.6 1.6 0 0 0 1.6-1.6V8.2Z" />
+      <path d="M13.8 3.6v4.6h4.6M9 12.6h6M9 16h4" />
+    </>
+  ),
 };
 
 export interface IconProps extends React.SVGProps<SVGSVGElement> {

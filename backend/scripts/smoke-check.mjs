@@ -21,7 +21,9 @@
 
 import "dotenv/config";
 import { createServer } from "node:http";
+import { inflateSync } from "node:zlib";
 import { PrismaClient } from "@prisma/client";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 import sharp from "sharp";
 
 const API_URL = process.env.API_URL ?? "http://localhost:4000/graphql";
@@ -69,6 +71,31 @@ async function login(email, password) {
 
 const stamp = Date.now();
 const created = { users: [], books: [], restoreRules: null, removeLogo: null, restoreStructure: null, imageServer: null };
+
+/** A small PDF with `pages` pages; `locked` marks it encrypted, as a publisher's would be. */
+async function makePdf(pages, locked = false) {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  for (let i = 1; i <= pages; i++) pdf.addPage([400, 600]).drawText(`Smoke page ${i}`, { x: 40, y: 540, size: 18, font });
+  if (locked) pdf.context.trailerInfo.Encrypt = pdf.context.register(pdf.context.obj({ Filter: "Standard", V: 1, R: 2 }));
+  return Buffer.from(await pdf.save());
+}
+
+/** Whether any content stream of the PDF draws `text` (as pdf-lib writes it: hex, deflated). */
+function drawsText(pdf, text) {
+  const hex = Buffer.from(text, "latin1").toString("hex").toUpperCase();
+  const raw = pdf.toString("latin1");
+  for (const m of raw.matchAll(/stream\r?\n/g)) {
+    const start = m.index + m[0].length;
+    const end = raw.indexOf("endstream", start);
+    try {
+      if (inflateSync(pdf.subarray(start, end)).toString("latin1").toUpperCase().includes(hex)) return true;
+    } catch {
+      // Not deflated, or not a stream worth reading.
+    }
+  }
+  return false;
+}
 
 /** Stands in for OpenLibrary: a cover, a one-pixel "no cover" image, a missing one and a web page. */
 async function startImageServer() {
@@ -409,6 +436,180 @@ async function main() {
   if (st && !st.available.includes("CLOUDINARY")) {
     const noCloud = await gql(`mutation { setStorageDriver(driver: CLOUDINARY) { driver } }`, {}, admin.token);
     check("Cloudinary cannot be chosen when the server has no CLOUDINARY_URL", code(noCloud) === "BAD_USER_INPUT", JSON.stringify(noCloud));
+  }
+
+  // ── E-books: upload, links, stamped copies, progress and bookmarks ───────
+  {
+    const bookFields = `id format quantity available ebookAccess watermark ebooks { id format label fileName pageCount size }`;
+    const digitalRes = await gql(
+      `mutation B($i: BookCreateInput!) { createBook(input: $i) { ${bookFields} } }`,
+      { i: { title: `Smoke E-book ${stamp}`, isbn: `SMOKEE${stamp}`, publishedAt: "2020-01-01", pageCount: 3, quantity: 4, format: "DIGITAL" } },
+      lib.token,
+    );
+    const digital = digitalRes.data?.createBook;
+    if (digital) created.books.push(digital.id);
+    check(
+      "an e-book only has no copies, is read online only and stamped by default",
+      digital?.format === "DIGITAL" && digital.quantity === 0 && digital.available === 0 && digital.ebookAccess === "ONLINE" && digital.watermark === true,
+      JSON.stringify(digitalRes),
+    );
+    const borrowDigital = await gql(
+      `mutation L($i: BorrowCreateInput!) { createBorrow(input: $i) { id } }`,
+      { i: { userId: m1.id, bookId: digital?.id, dueDate: new Date(Date.now() + 3 * 86_400_000).toISOString() } },
+      s1.token,
+    );
+    const reserveDigital = await gql(`mutation R($id: ID!) { createReservation(bookId: $id) { id } }`, { id: digital?.id }, s1.token);
+    check(
+      "an e-book only cannot be borrowed or reserved",
+      code(borrowDigital) === "BAD_USER_INPUT" && code(reserveDigital) === "BAD_USER_INPUT",
+      JSON.stringify({ borrowDigital, reserveDigital }),
+    );
+
+    const upload = async (bookId, bytes, token, name = "Smoke Book.pdf", label) => {
+      const form = new FormData();
+      if (label) form.set("label", label);
+      form.set("file", new Blob([bytes], { type: "application/pdf" }), name);
+      const res = await fetch(`${origin}/uploads/ebooks/${bookId}`, {
+        method: "POST",
+        body: form,
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      return { status: res.status, body: await res.json().catch(() => null) };
+    };
+    const uploadedPdf = await makePdf(3);
+    const anon = await upload(digital?.id, uploadedPdf, null);
+    const byMember = await upload(digital?.id, uploadedPdf, s1.token);
+    check("only library staff can upload an e-book", anon.status === 401 && byMember.status === 403, JSON.stringify({ anon, byMember }));
+    const notPdf = await upload(digital?.id, Buffer.from("PK\x03\x04 not a book"), lib.token, "book.pdf");
+    const locked = await upload(digital?.id, await makePdf(1, true), lib.token);
+    const onPrint = await upload(bookId, uploadedPdf, lib.token);
+    check(
+      "a file that is not a PDF, a locked PDF, or a printed book's upload is refused",
+      notPdf.status === 415 && locked.status === 422 && /locked/.test(locked.body?.error ?? "") && onPrint.status === 400,
+      JSON.stringify({ notPdf, locked, onPrint }),
+    );
+    const uploaded = await upload(digital?.id, uploadedPdf, lib.token, "Tome 1 – Été.pdf", "Volume 1");
+    const ebookList = (await gql(`query B($id: ID!) { book(id: $id) { ${bookFields} } }`, { id: digital?.id }, lib.token)).data?.book?.ebooks ?? [];
+    const entry = ebookList[0];
+    check(
+      "an uploaded PDF is listed with its pages, size, label and name",
+      uploaded.status === 201 && ebookList.length === 1 && entry.pageCount === 3 && entry.size === uploadedPdf.length &&
+        entry.label === "Volume 1" && entry.fileName === "Tome 1 – Été.pdf",
+      JSON.stringify({ uploaded, ebookList }),
+    );
+    const memberView = (await gql(`query B($id: ID!) { book(id: $id) { ebooks { fileName } } }`, { id: digital?.id }, s1.token)).data?.book?.ebooks;
+    check("members do not see the uploaded file's name", memberView?.[0]?.fileName === null, JSON.stringify(memberView));
+
+    const open = (token, download = false, id = entry?.id) =>
+      gql(`mutation O($id: ID!, $d: Boolean) { openEbook(id: $id, download: $d) { url expiresAt } }`, { id, d: download }, token);
+    const opened = await open(s1.token);
+    const readUrl = opened.data?.openEbook.url;
+    const readRes = readUrl ? await fetch(origin + readUrl) : null;
+    const readBytes = readRes?.ok ? Buffer.from(await readRes.arrayBuffer()) : Buffer.alloc(0);
+    const readPages = readBytes.length ? (await PDFDocument.load(readBytes)).getPageCount() : 0;
+    check(
+      "a member reads their own stamped copy, with their name and ID number on it",
+      readRes?.status === 200 && readPages === 3 && !readBytes.equals(uploadedPdf) &&
+        drawsText(readBytes, `SMK1-${stamp}`) && drawsText(readBytes, "Smoke M1") &&
+        /no-store/.test(readRes.headers.get("cache-control") ?? "") && readRes.headers.get("content-disposition") === "inline",
+      JSON.stringify({ opened, status: readRes?.status, pages: readPages, headers: Object.fromEntries(readRes?.headers ?? []) }),
+    );
+    const readPart = readUrl ? await fetch(origin + readUrl, { headers: { Range: "bytes=0-15" } }) : null;
+    check(
+      "a stamped copy is served in ranges, so a large book opens at once",
+      readPart?.status === 206 && readPart.headers.get("content-range") === `bytes 0-15/${readBytes.length}`,
+      JSON.stringify({ status: readPart?.status, range: readPart?.headers.get("content-range") }),
+    );
+    const otherReader = await open(s2.token);
+    const otherBytes = otherReader.data ? Buffer.from(await (await fetch(origin + otherReader.data.openEbook.url)).arrayBuffer()) : Buffer.alloc(0);
+    check("another member's copy carries their name instead", drawsText(otherBytes, m2.email) && !drawsText(otherBytes, `SMK1-${stamp}`), "");
+
+    const fileId = readUrl?.split("?")[0].split("/").pop();
+    const noToken = fileId ? (await fetch(`${origin}/files/${fileId}`)).status : 0;
+    const forged = readUrl ? (await fetch(origin + readUrl.replace(/token=(.)/, (_, c) => `token=${c === "a" ? "b" : "a"}`))).status : 0;
+    const elsewhere = readUrl && coverUrl ? (await fetch(origin + secondUrl + "?" + readUrl.split("?")[1])).status : 0;
+    check("an e-book cannot be fetched without its link, with a forged one, or with another file's", noToken === 403 && forged === 403 && elsewhere !== 200, JSON.stringify({ noToken, forged, elsewhere }));
+    const sessionAsLink = fileId ? (await fetch(`${origin}/files/${fileId}?token=${encodeURIComponent(s1.token)}`)).status : 0;
+    check("...and a session token is not a reading link", sessionAsLink === 403, String(sessionAsLink));
+
+    const onlineOnly = await open(s1.token, true);
+    check("a book read online only cannot be downloaded", code(onlineOnly) === "FORBIDDEN", JSON.stringify(onlineOnly));
+    const setBook = (input, token = lib.token) =>
+      gql(`mutation U($id: ID!, $i: BookUpdateInput!) { updateBook(id: $id, input: $i) { ${bookFields} } }`, { id: digital?.id, i: input }, token);
+    await setBook({ ebookAccess: "DOWNLOAD", watermark: false });
+    const dl = await open(s1.token, true);
+    const dlRes = dl.data ? await fetch(origin + dl.data.openEbook.url) : null;
+    const dlBytes = dlRes?.ok ? Buffer.from(await dlRes.arrayBuffer()) : Buffer.alloc(0);
+    check(
+      "a downloadable book downloads as a named attachment; unstamped, it is the file as uploaded",
+      dlRes?.status === 200 && dlBytes.equals(uploadedPdf) &&
+        /^attachment; filename="Smoke E-book \d+ - Volume 1\.pdf"; filename\*=UTF-8''/.test(dlRes.headers.get("content-disposition") ?? ""),
+      JSON.stringify({ dl, status: dlRes?.status, disposition: dlRes?.headers.get("content-disposition") }),
+    );
+    const readAsDownload = readUrl ? (await fetch(origin + readUrl)).headers.get("content-disposition") : null;
+    check("a reading link never turns into a download", readAsDownload === "inline", String(readAsDownload));
+
+    const progress = (position, fraction, token = s1.token) =>
+      gql(
+        `mutation P($id: ID!, $p: String!, $f: Float!) { saveReadingProgress(ebookFileId: $id, position: $p, fraction: $f) { position fraction } }`,
+        { id: entry?.id, p: position, f: fraction },
+        token,
+      );
+    await progress("2", 0.5);
+    const pastEnd = await progress("9", 1);
+    const mine = (await gql(`query E($id: ID!) { ebookFile(id: $id) { myProgress { position fraction } } }`, { id: entry?.id }, s1.token)).data?.ebookFile;
+    const theirs = (await gql(`query E($id: ID!) { ebookFile(id: $id) { myProgress { position } } }`, { id: entry?.id }, s2.token)).data?.ebookFile;
+    const shelfOfMine = (await gql(`{ continueReading { position ebookFile { id book { title } } } }`, {}, s1.token)).data?.continueReading;
+    check(
+      "reading progress is kept per reader, within the book's pages, and listed to continue",
+      mine?.myProgress?.position === "2" && mine.myProgress.fraction === 0.5 && code(pastEnd) === "BAD_USER_INPUT" &&
+        theirs?.myProgress === null && shelfOfMine?.[0]?.ebookFile.id === entry?.id,
+      JSON.stringify({ mine, pastEnd: code(pastEnd), theirs, shelfOfMine }),
+    );
+    const mark = await gql(
+      `mutation B($id: ID!) { addBookmark(ebookFileId: $id, position: "3", label: "  Chapter 2  ") { id label position } }`,
+      { id: entry?.id },
+      s1.token,
+    );
+    const markId = mark.data?.addBookmark.id;
+    const stolen = await gql(`mutation R($id: ID!) { removeBookmark(id: $id) }`, { id: markId }, s2.token);
+    const marks = (await gql(`query E($id: ID!) { ebookFile(id: $id) { myBookmarks { id label position } } }`, { id: entry?.id }, s1.token)).data?.ebookFile?.myBookmarks;
+    const unmarked = await gql(`mutation R($id: ID!) { removeBookmark(id: $id) }`, { id: markId }, s1.token);
+    check(
+      "a reader's bookmarks are theirs alone to see and remove",
+      mark.data?.addBookmark.label === "Chapter 2" && stolen.data?.removeBookmark === false && marks?.length === 1 && unmarked.data?.removeBookmark === true,
+      JSON.stringify({ mark, stolen, marks, unmarked }),
+    );
+
+    const toPrint = await setBook({ format: "PHYSICAL", quantity: 1 });
+    check("a book with e-book files cannot become print only", code(toPrint) === "BAD_USER_INPUT", JSON.stringify(toPrint));
+    const both = await setBook({ format: "BOTH", quantity: 2 });
+    check("an e-book can gain printed copies", both.data?.updateBook.format === "BOTH" && both.data.updateBook.quantity === 2 && both.data.updateBook.available === 2, JSON.stringify(both));
+    const lent = await gql(
+      `mutation L($i: BorrowCreateInput!) { createBorrow(input: $i) { id } }`,
+      { i: { userId: m1.id, bookId: digital?.id, dueDate: new Date(Date.now() + 3 * 86_400_000).toISOString() } },
+      lib.token,
+    );
+    const more = await setBook({ quantity: 3 });
+    const tooFew = await setBook({ format: "DIGITAL" });
+    check(
+      "adding a copy puts it on the shelf, and copies on loan keep a book in print",
+      !!lent.data && more.data?.updateBook.quantity === 3 && more.data.updateBook.available === 2 && code(tooFew) === "BAD_USER_INPUT",
+      JSON.stringify({ lent: message(lent), more, tooFew }),
+    );
+    if (lent.data) await gql(`mutation R($id: ID!) { returnBook(id: $id) { id } }`, { id: lent.data.createBorrow.id }, lib.token);
+
+    await gql(`mutation D($id: ID!) { deleteBook(id: $id) { id } }`, { id: digital?.id }, lib.token);
+    const afterDelete = readUrl ? (await fetch(origin + readUrl)).status : 0;
+    check("a link stops working as soon as its book is withdrawn", afterDelete === 403, String(afterDelete));
+    await gql(`mutation R($id: ID!) { restoreBook(id: $id) { id } }`, { id: digital?.id }, admin.token);
+    const removed = await gql(`mutation R($id: ID!) { removeEbookFile(id: $id) { ebooks { id } } }`, { id: entry?.id }, lib.token);
+    const fileGone = await prisma.storedFile.findUnique({ where: { id: fileId ?? "" } });
+    check(
+      "removing an e-book file deletes it, with readers' progress and bookmarks",
+      removed.data?.removeEbookFile.ebooks.length === 0 && fileGone === null && (await prisma.readingProgress.count({ where: { ebookFileId: entry?.id } })) === 0,
+      JSON.stringify({ removed, fileGone }),
+    );
   }
 
   // ── Privilege escalation ─────────────────────────────────────────────────

@@ -54,11 +54,13 @@ model User {
   levelId       String?
   academicLevel AcademicLevel? @relation(fields: [levelId], references: [id], onDelete: SetNull)
 
-  borrowedBooks Borrow[]
-  reviews       Review[]       @relation("UserReviews")
-  fines         Fine[]
-  reservations  Reservation[]
-  notifications Notification[]
+  borrowedBooks   Borrow[]
+  reviews         Review[]          @relation("UserReviews")
+  fines           Fine[]
+  reservations    Reservation[]
+  notifications   Notification[]
+  readingProgress ReadingProgress[]
+  bookmarks       Bookmark[]
 
   @@index([role])
   @@index([category])
@@ -116,8 +118,15 @@ model Book {
   coverFileId  String?       @unique
   coverFile    StoredFile?   @relation("BookCover", fields: [coverFileId], references: [id], onDelete: SetNull)
   pageCount    Int
+  /// Print copies, an e-book, or both. An e-book only has no copies (quantity 0).
+  format       BookFormat    @default(PHYSICAL)
   quantity     Int           @default(1)
   available    Int           @default(1)
+  /// What readers may do with the e-book files.
+  ebookAccess  EbookAccess   @default(ONLINE)
+  /// Stamp every page of the e-book with the reader's name and ID number.
+  watermark    Boolean       @default(true)
+  ebooks       EbookFile[]
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   deletedAt    DateTime?
@@ -358,6 +367,75 @@ enum FileKind {
   COVER
   PHOTO
   LOGO
+  EBOOK
+}
+
+enum BookFormat {
+  PHYSICAL
+  DIGITAL
+  BOTH
+}
+
+enum EbookAccess {
+  /// Read in the app only.
+  ONLINE
+  /// Read in the app, or download a copy.
+  DOWNLOAD
+}
+
+enum EbookFormat {
+  PDF
+  EPUB
+}
+
+/// One file of a book's e-book: the whole book, or a volume of it.
+model EbookFile {
+  id        String            @id @default(uuid())
+  bookId    String
+  book      Book              @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  fileId    String            @unique
+  file      StoredFile        @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  format    EbookFormat
+  /// Shown to readers when a book has several files, e.g. "Volume 2".
+  label     String?
+  /// The name it was uploaded under, for staff.
+  fileName  String
+  pageCount Int?
+  createdAt DateTime          @default(now())
+  progress  ReadingProgress[]
+  bookmarks Bookmark[]
+
+  @@index([bookId])
+}
+
+/// Where a reader is in an e-book file.
+model ReadingProgress {
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ebookFileId String
+  ebookFile   EbookFile @relation(fields: [ebookFileId], references: [id], onDelete: Cascade)
+  /// A page number in a PDF.
+  position    String
+  /// How far through, from 0 to 1.
+  fraction    Float
+  updatedAt   DateTime  @updatedAt
+
+  @@id([userId, ebookFileId])
+  @@index([userId, updatedAt])
+}
+
+model Bookmark {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ebookFileId String
+  ebookFile   EbookFile @relation(fields: [ebookFileId], references: [id], onDelete: Cascade)
+  /// A page number in a PDF.
+  position    String
+  label       String
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, ebookFileId])
 }
 
 /// One uploaded file. Served at /files/<id>; a replaced file gets a new id,
@@ -377,6 +455,7 @@ model StoredFile {
   bookCover       Book?        @relation("BookCover")
   userPhoto       User?        @relation("UserPhoto")
   institutionLogo Institution? @relation("InstitutionLogo")
+  ebookFile       EbookFile?
 
   @@unique([driver, key])
   @@index([kind, createdAt])

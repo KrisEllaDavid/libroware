@@ -2,11 +2,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation } from '@apollo/client';
 import { gql } from '@apollo/client';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { CREATE_RESERVATION, CREATE_BORROW, CREATE_REVIEW, UPDATE_REVIEW, DELETE_REVIEW } from '../../graphql/mutations';
 import { BOOK_REVIEWS, GET_BOOK_BY_ISBN_FULL, GET_LOAN_ALLOWANCE } from '../../graphql/queries';
-import type { LoanRule, MemberCategory } from '../../types';
+import type { BookFormat, LoanRule, MemberCategory } from '../../types';
 import { useOfflineMutation } from '../../offline/useOfflineMutation';
 import { adjustBookAvailable } from '../../offline/cacheUpdates';
 import { fmtShort } from '../../utils/date';
@@ -33,7 +34,8 @@ import {
 const GET_BOOKS = gql`
   query GetBooks {
     books {
-      id title isbn description quantity available coverImage
+      id title isbn description quantity available coverImage format
+      ebooks { id label }
       authors { id name }
       categories { id name }
     }
@@ -50,7 +52,12 @@ interface Book {
   coverImage: string | null;
   authors: { id: string; name: string }[];
   categories: { id: string; name: string }[];
+  format: BookFormat;
+  ebooks: { id: string; label: string | null }[];
 }
+
+/** Books with an e-book file to open: readable now, whatever the copies. */
+const readable = (book: Book) => book.format !== 'PHYSICAL' && book.ebooks.length > 0;
 
 interface BorrowInput {
   userId: string;
@@ -246,6 +253,7 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
   const { t } = useTranslation();
   const { user } = useAuth();
   const { addToast } = useToast();
+  const navigate = useNavigate();
 
   /** The calendar day `offset` days from today, as a date input holds it (local, not UTC). */
   const localDay = (offset: number) => {
@@ -257,6 +265,7 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('');
+  const [selectedFormat, setSelectedFormat] = useState<'' | 'PRINT' | 'DIGITAL'>('');
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
   const [borrowType, setBorrowType] = useState<'BORROW' | 'READ'>('BORROW');
   const [note, setNote] = useState('');
@@ -299,7 +308,7 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
       }
       setScanError('');
       setShowScanPanel(false);
-      handleBookSelect(book, 'BORROW');
+      openBook(book);
     },
     onError: () => {
       setScannedIsbn('');
@@ -318,7 +327,7 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
       if (found) {
         setShowScanPanel(false);
         setScanError('');
-        handleBookSelect(found, 'BORROW');
+        openBook(found);
         return;
       }
     }
@@ -406,6 +415,13 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
     }
   };
 
+  /** A scanned book: the reader for an e-book only, the borrow form otherwise. */
+  const openBook = (book: Book) => {
+    if (book.format !== 'DIGITAL') return handleBookSelect(book, 'BORROW');
+    if (readable(book)) return navigate(`/read/${book.ebooks[0]!.id}`);
+    setScanError(t('ebooks.notYet'));
+  };
+
   const handleBookSelect = (book: Book, type: 'BORROW' | 'READ') => {
     setSelectedBook(book);
     setBorrowType(type);
@@ -435,7 +451,10 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
           book.authors.some((a) => a.name.toLowerCase().includes(searchTerm.toLowerCase()));
         const matchesCategory = selectedCategory === '' ||
           book.categories.some((c) => c.id === selectedCategory);
-        return matchesSearch && matchesCategory;
+        const matchesFormat =
+          selectedFormat === '' ||
+          (selectedFormat === 'PRINT' ? book.format !== 'DIGITAL' : book.format !== 'PHYSICAL');
+        return matchesSearch && matchesCategory && matchesFormat;
       })
       .sort((a: Book, b: Book) => a.title.localeCompare(b.title));
   };
@@ -453,6 +472,8 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
 
   const filteredBooks = getFilteredBooks();
   const categories = getCategories();
+  // The format filter only earns its place once the library has e-books.
+  const hasEbooks = (data?.books ?? []).some((b: Book) => b.format !== 'PHYSICAL');
 
   const toolbar = (
     <div className="space-y-3">
@@ -476,6 +497,19 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
             <option key={c.id} value={c.id}>{c.name}</option>
           ))}
         </Select>
+
+        {hasEbooks && (
+          <Select
+            aria-label={t('ebooks.allFormats')}
+            value={selectedFormat}
+            onChange={(e) => setSelectedFormat(e.target.value as typeof selectedFormat)}
+            wrapperClassName="sm:w-44"
+          >
+            <option value="">{t('ebooks.allFormats')}</option>
+            <option value="PRINT">{t('ebooks.printBooks')}</option>
+            <option value="DIGITAL">{t('ebooks.ebooks')}</option>
+          </Select>
+        )}
 
         <Button
           icon="scan"
@@ -521,16 +555,16 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
         icon="search"
         title={t('browseBooks.noBooks')}
         description={
-          searchTerm || selectedCategory
+          searchTerm || selectedCategory || selectedFormat
             ? t('browseBooks.noBooksHint', 'Try a different title, author or category.')
             : undefined
         }
         action={
-          searchTerm || selectedCategory ? (
+          searchTerm || selectedCategory || selectedFormat ? (
             <Button
               variant="secondary"
               icon="close"
-              onClick={() => { setSearchTerm(''); setSelectedCategory(''); }}
+              onClick={() => { setSearchTerm(''); setSelectedCategory(''); setSelectedFormat(''); }}
             >
               {t('browseBooks.clearFilters', 'Clear filters')}
             </Button>
@@ -556,9 +590,14 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
                 author={book.authors.map((a) => a.name).join(', ')}
                 rounded="rounded-none"
               />
-              {book.available === 0 && (
+              {book.format !== 'DIGITAL' && book.available === 0 && (
                 <span className="absolute left-2 top-2">
                   <Tag tone="danger" size="sm">{t('browseBooks.currentlyUnavailable')}</Tag>
+                </span>
+              )}
+              {readable(book) && (
+                <span className="absolute right-2 top-2">
+                  <Tag tone="brand" size="sm" icon="file">{t('ebooks.tag')}</Tag>
                 </span>
               )}
             </div>
@@ -579,23 +618,40 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
                 </div>
               )}
 
-              <p className="mt-2.5 text-xs text-gray-500 dark:text-gray-400">
-                <span
-                  data-numeric
-                  className={cn(
-                    'font-semibold',
-                    book.available > 0
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-red-600 dark:text-red-400'
-                  )}
-                >
-                  {book.available}
-                </span>{' '}
-                {t('browseBooks.of')} {book.quantity} {t('browseBooks.available').toLowerCase()}
-              </p>
+              {book.format === 'DIGITAL' ? (
+                <p className="mt-2.5 text-xs text-gray-500 dark:text-gray-400">
+                  {readable(book) ? t('ebooks.alwaysAvailable') : t('ebooks.notYet')}
+                </p>
+              ) : (
+                <p className="mt-2.5 text-xs text-gray-500 dark:text-gray-400">
+                  <span
+                    data-numeric
+                    className={cn(
+                      'font-semibold',
+                      book.available > 0
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-red-600 dark:text-red-400'
+                    )}
+                  >
+                    {book.available}
+                  </span>{' '}
+                  {t('browseBooks.of')} {book.quantity} {t('browseBooks.available').toLowerCase()}
+                </p>
+              )}
 
-              <div className="mt-auto pt-3">
-                {book.available > 0 ? (
+              <div className="mt-auto space-y-2 pt-3">
+                {readable(book) && (
+                  <Button
+                    variant={book.format === 'DIGITAL' ? 'primary' : 'outline'}
+                    size="sm"
+                    block
+                    icon="books"
+                    onClick={() => navigate(`/read/${book.ebooks[0]!.id}`)}
+                  >
+                    {t('ebooks.read')}
+                  </Button>
+                )}
+                {book.format === 'DIGITAL' ? null : book.available > 0 ? (
                   <div className="flex flex-col gap-2 xl:flex-row">
                     <Button
                       variant="primary"

@@ -1,4 +1,4 @@
-import type { Author, Book, Category, Prisma } from "@prisma/client";
+import type { Author, Book, BookFormat, Category, EbookAccess, Prisma } from "@prisma/client";
 import { type Ctx, type Page, page, requireAdmin, requireStaff, userError } from "../context.js";
 import { coverChange, coverUrl } from "../../services/covers.js";
 import { deleteFile } from "../../services/storage/files.js";
@@ -11,7 +11,11 @@ interface BookCreateInput {
   publishedAt: string;
   coverImage?: string | null;
   pageCount: number;
+  /** Ignored for an e-book only, which has no copies. */
   quantity: number;
+  format?: BookFormat | null;
+  ebookAccess?: EbookAccess | null;
+  watermark?: boolean | null;
   authorIds?: string[] | null;
   categoryIds?: string[] | null;
 }
@@ -21,7 +25,41 @@ type BookUpdateInput = Partial<BookCreateInput> & { available?: number | null };
 /** A book row, possibly with its relations already loaded. */
 type BookParent = Book & { authors?: Author[]; categories?: Category[] };
 
-const withRelations = { authors: true, categories: true } as const;
+const withRelations = {
+  authors: true,
+  categories: true,
+  ebooks: { orderBy: { createdAt: "asc" } },
+} as const;
+
+/** Requests waiting, and copies out or overdue: they hold a copy. */
+const HOLDING = ["PENDING_APPROVAL", "BORROWED", "OVERDUE"] as const;
+
+/**
+ * Copies, and how many are on the shelf, after the format or the number of
+ * copies changes. Copies out stay out: adding a copy puts one more on the
+ * shelf, and the library cannot hold fewer copies than are on loan.
+ */
+async function copies(
+  ctx: Ctx,
+  book: Book,
+  format: BookFormat,
+  quantity: number | null | undefined,
+): Promise<{ quantity: number; available: number } | null> {
+  if (format === "DIGITAL") {
+    if (book.format === "DIGITAL") return null;
+    const holding = await ctx.prisma.borrow.count({ where: { bookId: book.id, status: { in: [...HOLDING] } } });
+    if (holding > 0) {
+      throw userError("Copies of this book are on loan or requested. They must come back before it becomes an e-book only.");
+    }
+    return { quantity: 0, available: 0 };
+  }
+  const wanted = quantity ?? book.quantity;
+  if (wanted === book.quantity && book.format !== "DIGITAL") return null;
+  if (!Number.isInteger(wanted) || wanted < 1) throw userError("A printed book needs at least one copy");
+  const out = book.quantity - book.available;
+  if (wanted < out) throw userError(`${out} copies are on loan or requested: the library cannot hold fewer than that`);
+  return { quantity: wanted, available: wanted - out };
+}
 
 function parseDate(value: string): Date {
   const date = new Date(value);
@@ -90,7 +128,9 @@ export const bookResolvers = {
     createBook: async (_: unknown, { input }: { input: BookCreateInput }, ctx: Ctx) => {
       requireStaff(ctx, "Only librarians and admins can create books");
       if (!input.pageCount || input.pageCount < 1) throw userError("pageCount must be at least 1");
-      if (!input.quantity || input.quantity < 1) throw userError("quantity must be at least 1");
+      const format = input.format ?? "PHYSICAL";
+      const quantity = format === "DIGITAL" ? 0 : input.quantity;
+      if (format !== "DIGITAL" && (!quantity || quantity < 1)) throw userError("quantity must be at least 1");
 
       const existing = await ctx.prisma.book.findUnique({ where: { isbn: input.isbn } });
       if (existing) throw userError("Book with this ISBN already exists");
@@ -104,8 +144,11 @@ export const bookResolvers = {
           publishedAt: parseDate(input.publishedAt),
           coverImage: cover?.coverImage ?? null,
           pageCount: input.pageCount,
-          quantity: input.quantity,
-          available: input.quantity,
+          format,
+          quantity,
+          available: quantity,
+          ebookAccess: input.ebookAccess ?? "ONLINE",
+          watermark: input.watermark ?? true,
           authors: { connect: (input.authorIds ?? []).map((id) => ({ id })) },
           categories: { connect: (input.categoryIds ?? []).map((id) => ({ id })) },
         },
@@ -135,11 +178,22 @@ export const bookResolvers = {
         if (input.pageCount < 1) throw userError("pageCount must be at least 1");
         data.pageCount = input.pageCount;
       }
-      if (input.quantity != null) {
-        if (input.quantity < 1) throw userError("quantity must be at least 1");
-        data.quantity = input.quantity;
+      const format = input.format ?? book.format;
+      if (format === "PHYSICAL" && book.format !== "PHYSICAL") {
+        if (await ctx.prisma.ebookFile.count({ where: { bookId: id } })) {
+          throw userError("Remove the e-book files before making this a printed book only");
+        }
       }
-      if (input.available != null) data.available = input.available;
+      data.format = format;
+      const counts = await copies(ctx, book, format, input.quantity);
+      if (counts) Object.assign(data, counts);
+      if (input.available != null && format !== "DIGITAL") {
+        const quantity = counts?.quantity ?? book.quantity;
+        if (input.available < 0 || input.available > quantity) throw userError("available must be between 0 and the number of copies");
+        data.available = input.available;
+      }
+      if (input.ebookAccess != null) data.ebookAccess = input.ebookAccess;
+      if (input.watermark != null) data.watermark = input.watermark;
       if (input.authorIds?.length) {
         data.authors = { set: [], connect: input.authorIds.map((authorId) => ({ id: authorId })) };
       }
@@ -185,6 +239,7 @@ export const bookResolvers = {
 
       const active = await ctx.prisma.borrow.count({ where: { bookId: id, status: "BORROWED" } });
       if (active > 0) throw userError("Cannot permanently delete a book with active borrows");
+      const ebooks = await ctx.prisma.ebookFile.findMany({ where: { bookId: id }, select: { fileId: true } });
 
       const deleted = await ctx.prisma.$transaction(async (tx) => {
         await tx.reservation.deleteMany({ where: { bookId: id } });
@@ -193,6 +248,7 @@ export const bookResolvers = {
         return tx.book.delete({ where: { id } });
       });
       await deleteFile(ctx.prisma, book.coverFileId);
+      for (const { fileId } of ebooks) await deleteFile(ctx.prisma, fileId);
       return deleted;
     },
   },
