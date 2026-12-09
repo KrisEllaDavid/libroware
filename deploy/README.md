@@ -119,7 +119,9 @@ To see which certificate is in use and when it expires, run
 
 A backup runs every night at 02:30, and backups are kept for 14 days. Change
 `BACKUP_TIME` and `BACKUP_KEEP_DAYS` in `.env` to adjust this. Each backup is a
-folder containing a database dump and an archive of the uploaded files.
+folder containing a database dump and an archive of the uploaded files. Files
+an admin chose to keep on Cloudinary (Settings → Files and storage) are not in
+it: they stay in the Cloudinary account.
 
 ```sh
 sudo /opt/libroware/deploy/backup.sh          # back up now

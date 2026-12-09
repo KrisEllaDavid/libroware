@@ -13,6 +13,7 @@ type User {
   firstName: String!
   lastName: String!
   role: Role!
+  "The photo's address: /files/<id> once stored here."
   profilePicture: String
   requiresPasswordChange: Boolean
   "Who they are to the institution. Their role decides what they can do."
@@ -86,6 +87,10 @@ type Book {
   isbn: String!
   description: String
   publishedAt: DateTime!
+  """
+  The cover's address: /files/<id> once stored here, or an outside address
+  (from ISBN lookup) until the server copies it in.
+  """
   coverImage: String
   pageCount: Int!
   quantity: Int!
@@ -304,6 +309,42 @@ type AcademicLevel {
   id: ID!
   name: String!
   memberCount: Int!
+}
+
+"Where a stored file's bytes are kept."
+enum StorageDriver {
+  "Under the storage folder on this server."
+  LOCAL
+  "Cloudinary, when the server has CLOUDINARY_URL."
+  CLOUDINARY
+}
+
+type StorageUsage {
+  driver: StorageDriver!
+  files: Int!
+  bytes: Float!
+}
+
+type StorageStatus {
+  "Where new files are stored. Files already stored stay where they are."
+  driver: StorageDriver!
+  "The drivers this server can store new files with."
+  available: [StorageDriver!]!
+  "Stored files, per driver that holds any."
+  usage: [StorageUsage!]!
+  "Covers and photos still at an outside address, waiting to be copied here."
+  remoteImages: Int!
+}
+
+type CopyRemoteResult {
+  copied: Int!
+  "Addresses that no longer give an image, and were cleared."
+  dropped: Int!
+  "Addresses that could not be read this time; they are tried again later."
+  failed: Int!
+  remaining: Int!
+  "The run stopped because outside hosts could not be reached."
+  offline: Boolean!
 }
 
 type AcademicStructure {
@@ -547,6 +588,8 @@ type Query {
   usersCount(search: String, category: MemberCategory): Int!
   "Library staff."
   academicStructure: AcademicStructure!
+  "Admins."
+  storageStatus: StorageStatus!
 
   # Book queries
   book(id: ID!): Book
@@ -673,6 +716,10 @@ type Mutation {
   updateLibraryRules(input: LibraryRulesInput!): Institution!
   "Admins. Replaces the whole academic structure."
   saveAcademicStructure(input: AcademicStructureInput!): AcademicStructure!
+  "Admins. Where new files are stored."
+  setStorageDriver(driver: StorageDriver!): StorageStatus!
+  "Admins. Copies covers and photos at outside addresses now, instead of waiting for the next run."
+  copyRemoteImages: CopyRemoteResult!
 
   # Fine mutations
   waiveFine(borrowId: ID!): Fine!

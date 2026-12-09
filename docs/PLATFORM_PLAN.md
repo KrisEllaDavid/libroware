@@ -178,8 +178,8 @@ Progress:
       empty. Librarians keep members' records and admins everyone's; a member may change their
       own phone, not their record, and other members never see it. **Admin → Users** lists,
       filters by category and searches by name, matricule or phone; each record opens read-only
-      with an Edit button. Photos are kept on the server (`/files/avatars`, cropped square,
-      re-encoded), so they work without Cloudinary; the checkout shows them to the desk.
+      with an Edit button. Photos are kept on the server (cropped square, re-encoded), so they
+      work without Cloudinary; the checkout shows them to the desk.
 - [x] Loan rules per category (2026-12-09): loan period, books at once and renewals for each
       member category, set in the wizard and under **Settings → Library rules** (defaults:
       students 14 days, 3 books, 1 renewal; teachers 30/10/2; staff 21/5/1; visitors 7/1/0;
@@ -189,7 +189,7 @@ Progress:
       waiting for the book; the desk can renew or extend any loan, and its extensions count as
       renewals. The desk's checkout starts from the member's period and shows how many books
       they hold.
-- [x] Academic structure (2026-12-10): faculties (or schools), departments and programmes as a
+- [x] Academic structure (2026-12-09): faculties (or schools), departments and programmes as a
       tree, and an ordered list of levels (with LMD and secondary presets). An optional wizard
       step, and a card under **Settings**; both edit a draft that is saved in one go. Members
       link to it: a student to a programme and a level, a teacher or staff member to a
@@ -240,6 +240,22 @@ downloadable report** (created, updated, skipped, errors).
 - **E-books in bulk.** A ZIP of files plus a spreadsheet linking each filename to its metadata
   (or ISBN).
 - **Exports** of every list (CSV/XLSX).
+
+Progress:
+
+- [x] Storage drivers (2026-12-09). `StoredFile` rows (driver, key, type, size, SHA-256) for
+      covers, photos and the logo, served at `/files/<id>` with range requests, ETags and
+      year-long caching (a new upload gets a new id, so an address never changes meaning).
+      Drivers: `local` (default) and `cloudinary` (private raw assets, always read back
+      through the API, so browsers never call Cloudinary); `s3` is still to come.
+      **Settings → Files and storage** chooses where new files go (Cloudinary only when the
+      server has `CLOUDINARY_URL`), shows what is stored, and lists images still at outside
+      addresses. Those (ISBN-lookup covers, older Cloudinary uploads) are copied in a few
+      seconds after a book is saved, every 30 minutes, or on request; a one-pixel placeholder
+      or a 404 clears the address, while a failure retries later (so a captive portal's page
+      clears nothing). Photos and a logo stored by earlier versions are adopted at start-up
+      where they are. Files nothing points at are removed after a day. The Cloudinary driver
+      has not yet been run against a real Cloudinary account.
 
 ## 7. Phase 5: UI rebuild (shadcn, responsive per role)
 

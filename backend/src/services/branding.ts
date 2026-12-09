@@ -4,27 +4,20 @@
  * colours.
  *
  * An uploaded image (PNG, JPEG, WebP, GIF or SVG) is stored as one PNG,
- * trimmed and at most 512 px across, at STORAGE_ROOT/branding/logo.png and
- * served at /files/branding/logo.png. Nothing uploaded is served as-is, so an
- * SVG cannot carry script to the browser.
+ * trimmed and at most 512 px across (a stored file of kind LOGO). Nothing
+ * uploaded is served as-is, so an SVG cannot carry script to the browser.
  */
 
-import { mkdir, rm } from "node:fs/promises";
-import path from "node:path";
 import type { Institution } from "@prisma/client";
 import sharp from "sharp";
-import { config } from "../config.js";
-import { MAX_PIXELS, readImage, replaceFile } from "./images.js";
+import type { Db } from "../db.js";
+import { checkImage, MAX_PIXELS } from "./images.js";
+import { getInstitution, updateInstitution } from "./institution.js";
+import { attachFile, deleteFile, fileUrl, saveFile } from "./storage/files.js";
 
-export const BRANDING_DIR = path.join(config.storageRoot, "branding");
-export const BRANDING_URL = "/files/branding";
-
-const LOGO_FILE = "logo.png";
-
-/** Stores an uploaded image as the logo, replacing any before. */
-export async function saveLogo(data: string): Promise<void> {
-  const { bytes, format } = await readImage(
-    data,
+export async function logoPng(bytes: Buffer): Promise<Buffer> {
+  const format = await checkImage(
+    bytes,
     "logo",
     ["png", "jpeg", "webp", "gif", "svg"],
     "Use a PNG, JPEG, WebP or SVG image for the logo",
@@ -44,23 +37,28 @@ export async function saveLogo(data: string): Promise<void> {
   } catch {
     // A single-colour image has nothing left after trimming: keep it whole.
   }
-  logo = await sharp(logo)
+  return sharp(logo)
     .resize(512, 512, { fit: "inside", withoutEnlargement: format !== "svg" })
     .png()
     .toBuffer();
-
-  await mkdir(BRANDING_DIR, { recursive: true });
-  await replaceFile(path.join(BRANDING_DIR, LOGO_FILE), logo);
 }
 
-export async function deleteLogo(): Promise<void> {
-  await rm(path.join(BRANDING_DIR, LOGO_FILE), { force: true });
+/** Stores an uploaded image as the logo, replacing any before. */
+export async function setLogo(db: Db, bytes: Buffer): Promise<Institution> {
+  const { logoFileId } = await getInstitution(db);
+  const file = await saveFile(db, "LOGO", await logoPng(bytes), "image/png");
+  return attachFile(db, file, logoFileId, (id) => updateInstitution(db, { logoFile: { connect: { id } } }));
 }
 
-/** The logo's URL, versioned so browsers fetch a new logo when it changes. */
-export function logoUrl(updatedAt: Date): string {
-  return `${BRANDING_URL}/${LOGO_FILE}?v=${updatedAt.getTime()}`;
+export async function removeLogo(db: Db): Promise<Institution> {
+  const { logoFileId } = await getInstitution(db);
+  const institution = await updateInstitution(db, { logoFile: { disconnect: true } });
+  await deleteFile(db, logoFileId);
+  return institution;
 }
+
+export const logoUrl = (institution: Pick<Institution, "logoFileId">): string | null =>
+  institution.logoFileId ? fileUrl(institution.logoFileId) : null;
 
 /**
  * The web app manifest. The installed app is Libroware, with Libroware's

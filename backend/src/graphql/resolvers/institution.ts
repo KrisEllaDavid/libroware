@@ -10,7 +10,8 @@ import {
   saveStructure,
 } from "../../services/academicStructure.js";
 import { setupPerAddress, tooManyAttempts } from "../../services/attempts.js";
-import { deleteLogo, logoUrl, saveLogo } from "../../services/branding.js";
+import { logoUrl, removeLogo, setLogo } from "../../services/branding.js";
+import { bytesFromDataUrl } from "../../services/images.js";
 import {
   type LoanRuleInput,
   checkLoanRules,
@@ -313,20 +314,18 @@ export const institutionResolvers = {
 
     uploadLogo: async (_: unknown, { imageData }: { imageData: string }, ctx: Ctx) => {
       requireAdmin(ctx);
-      await saveLogo(imageData);
-      return updateInstitution(ctx.prisma, { logoUpdatedAt: new Date() });
+      return setLogo(ctx.prisma, bytesFromDataUrl(imageData));
     },
 
     removeLogo: async (_: unknown, __: unknown, ctx: Ctx) => {
       requireAdmin(ctx);
-      await deleteLogo();
-      return updateInstitution(ctx.prisma, { logoUpdatedAt: null });
+      return removeLogo(ctx.prisma);
     },
   },
 
   Institution: {
     configured: (parent: Institution) => parent.setupCompletedAt !== null,
     loanRules: (_: Institution, __: unknown, ctx: Ctx) => getLoanRules(ctx.prisma),
-    logoUrl: (parent: Institution) => (parent.logoUpdatedAt ? logoUrl(parent.logoUpdatedAt) : null),
+    logoUrl: (parent: Institution) => logoUrl(parent),
   },
 };

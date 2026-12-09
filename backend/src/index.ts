@@ -25,9 +25,11 @@ import type { Ctx } from "./graphql/context.js";
 import { resolvers } from "./graphql/resolvers/index.js";
 import { typeDefs } from "./graphql/schema.js";
 import { startScheduler } from "./services/scheduler.js";
-import { AVATAR_DIR, AVATAR_URL } from "./services/avatars.js";
-import { BRANDING_DIR, BRANDING_URL, webManifest } from "./services/branding.js";
+import { webManifest } from "./services/branding.js";
 import { getInstitution } from "./services/institution.js";
+import { adoptLegacyFiles } from "./services/storage/adopt.js";
+import { startRemoteCopier } from "./services/storage/remote.js";
+import { fileRoute } from "./services/storage/serve.js";
 
 const clientIp = (req: Request): string => ipKeyGenerator(req.ip ?? "unknown");
 
@@ -83,6 +85,7 @@ const EXPECTED_ERRORS = new Set(["BAD_USER_INPUT", "UNAUTHENTICATED", "FORBIDDEN
 
 async function main(): Promise<void> {
   await checkStorage();
+  await adoptLegacyFiles(db);
   const app = express();
   app.set("trust proxy", 1);
   app.disable("x-powered-by");
@@ -101,10 +104,8 @@ async function main(): Promise<void> {
     }
   });
 
-  // The logo and profile photos. Every link to them carries ?v=, so they can be cached long.
-  const images = { index: false, maxAge: "30d", dotfiles: "deny", fallthrough: false } as const;
-  app.use(BRANDING_URL, express.static(BRANDING_DIR, images));
-  app.use(AVATAR_URL, express.static(AVATAR_DIR, images));
+  // Covers, photos and the logo, from whichever storage driver holds each.
+  app.get("/files/:id", fileRoute(db));
 
   // Built from the institution's settings, so the installed app has its name and logo.
   app.get("/manifest.webmanifest", async (_req, res, next) => {
@@ -174,6 +175,7 @@ async function main(): Promise<void> {
   });
 
   startScheduler(db);
+  startRemoteCopier(db);
 
   const shutdown = (signal: string) => {
     console.log(`[api] ${signal} received, shutting down`);

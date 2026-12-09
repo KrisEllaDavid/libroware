@@ -8,7 +8,8 @@ import {
   tooManyAttempts,
 } from "../../services/attempts.js";
 import { checkAcademicLinks } from "../../services/academicStructure.js";
-import { deleteAvatar, isStoredAvatar } from "../../services/avatars.js";
+import { photoUrl } from "../../services/avatars.js";
+import { deleteFile } from "../../services/storage/files.js";
 import { getInstitution } from "../../services/institution.js";
 import { HELD_STATUSES, getLoanRule } from "../../services/loanRules.js";
 import {
@@ -304,7 +305,10 @@ export const userResolvers = {
         data.lastName = input.lastName.trim();
       }
       // Photos are set by uploading one; here they can only be removed.
-      if (input.profilePicture === null) data.profilePicture = null;
+      if (input.profilePicture === null) {
+        data.profilePicture = null;
+        data.photoFileId = null;
+      }
       if (isAdmin && input.role != null) data.role = input.role;
       await checkMatriculeFree(ctx.prisma, data.matricule as string | null | undefined, id);
       await checkAcademicLinks(ctx.prisma, data);
@@ -339,7 +343,7 @@ export const userResolvers = {
       }
 
       const updated = await ctx.prisma.user.update({ where: { id }, data }).catch(matriculeTaken);
-      if (data.profilePicture === null && isStoredAvatar(existing.profilePicture)) await deleteAvatar(id);
+      if (data.photoFileId === null) await deleteFile(ctx.prisma, existing.photoFileId);
       return updated;
     },
 
@@ -366,20 +370,22 @@ export const userResolvers = {
       const user = await ctx.prisma.user.findUnique({ where: { id } });
       if (!user) throw userError("User not found");
 
-      return ctx.prisma.$transaction(async (tx) => {
+      const deleted = await ctx.prisma.$transaction(async (tx) => {
         await tx.fine.deleteMany({ where: { userId: id } });
         await tx.reservation.deleteMany({ where: { userId: id } });
         await tx.borrow.deleteMany({ where: { userId: id } });
         await tx.review.deleteMany({ where: { userId: id } });
-        const deleted = await tx.user.delete({ where: { id } });
-        if (isStoredAvatar(user.profilePicture)) await deleteAvatar(id);
-        return deleted;
+        return tx.user.delete({ where: { id } });
       });
+      await deleteFile(ctx.prisma, user.photoFileId);
+      return deleted;
     },
   },
 
   User: {
     ...privateFieldResolvers,
+
+    profilePicture: (parent: User) => photoUrl(parent),
 
     loanRule: (parent: User, _: unknown, ctx: Ctx) => getLoanRule(ctx.prisma, parent.category),
 

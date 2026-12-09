@@ -1,13 +1,12 @@
 /**
- * Image uploads, sent as base64 strings.
- *
- * Profile photos are kept on this server (services/avatars). Book covers are
- * still Cloudinary-only, until the storage drivers of Phase 3.
+ * Image uploads, sent as base64 strings, kept as stored files
+ * (services/storage). Each kind is re-encoded before it is stored.
  */
 
 import { type Ctx, forbidden, requireStaff, requireUser, userError } from "../context.js";
-import { uploadImage } from "../../utils/cloudinary.js";
-import { saveAvatar } from "../../services/avatars.js";
+import { setPhoto, photoUrl } from "../../services/avatars.js";
+import { coverUrl, setCover } from "../../services/covers.js";
+import { bytesFromDataUrl } from "../../services/images.js";
 import { canManage } from "./user.js";
 
 type UploadType = "PROFILE_PICTURE" | "BOOK_COVER";
@@ -24,9 +23,8 @@ async function setProfilePicture(ctx: Ctx, userId: string, image: string) {
     throw forbidden("Not authorized to update this user's profile picture");
   }
 
-  const url = await saveAvatar(userId, image);
-  const updated = await ctx.prisma.user.update({ where: { id: userId }, data: { profilePicture: url } });
-  return { success: true, message: "Profile picture uploaded successfully", url, user: updated };
+  const updated = await setPhoto(ctx.prisma, user, bytesFromDataUrl(image));
+  return { success: true, message: "Profile picture uploaded successfully", url: photoUrl(updated), user: updated };
 }
 
 export const uploadResolvers = {
@@ -42,14 +40,10 @@ export const uploadResolvers = {
         case "BOOK_COVER": {
           requireStaff(ctx, "Not authorized to update book covers");
           const book = await ctx.prisma.book.findUnique({ where: { id: args.id } });
-          if (!book) throw userError("Book not found");
+          if (!book || book.deletedAt) throw userError("Book not found");
 
-          const { secure_url } = await uploadImage(args.file, "book_covers");
-          const updated = await ctx.prisma.book.update({
-            where: { id: args.id },
-            data: { coverImage: secure_url },
-          });
-          return { success: true, message: "Book cover uploaded successfully", url: secure_url, book: updated };
+          const updated = await setCover(ctx.prisma, book, bytesFromDataUrl(args.file));
+          return { success: true, message: "Book cover uploaded successfully", url: coverUrl(updated), book: updated };
         }
 
         default:

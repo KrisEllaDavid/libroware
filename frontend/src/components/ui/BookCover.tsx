@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { assetUrl } from "../../config/api";
 import cn from "./cn";
 
 /**
@@ -57,7 +58,7 @@ const BookCover: React.FC<BookCoverProps> = ({
   if (showImage) {
     return (
       <img
-        src={src as string}
+        src={assetUrl(src as string)}
         alt={`Cover of ${title}`}
         loading="lazy"
         decoding="async"

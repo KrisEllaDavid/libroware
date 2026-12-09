@@ -149,6 +149,23 @@ export const GET_ACADEMIC_STRUCTURE = gql`
   ${ACADEMIC_STRUCTURE_FIELDS}
 `;
 
+export const STORAGE_STATUS_FIELDS = gql`
+  fragment StorageStatusFields on StorageStatus {
+    driver
+    available
+    usage { driver files bytes }
+    remoteImages
+  }
+`;
+
+/** Admins only. */
+export const GET_STORAGE_STATUS = gql`
+  query GetStorageStatus {
+    storageStatus { ...StorageStatusFields }
+  }
+  ${STORAGE_STATUS_FIELDS}
+`;
+
 export const GET_USERS = gql`
   query GetUsers($skip: Int, $take: Int, $search: String, $category: MemberCategory) {
     usersCount(search: $search, category: $category)

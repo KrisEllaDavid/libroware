@@ -8,17 +8,22 @@ datasource db {
 }
 
 model User {
-  id                     String    @id @default(uuid())
-  email                  String    @unique
+  id                     String      @id @default(uuid())
+  email                  String      @unique
   password               String
   firstName              String
   lastName               String
-  role                   Role      @default(USER)
-  createdAt              DateTime  @default(now())
-  updatedAt              DateTime  @updatedAt
+  role                   Role        @default(USER)
+  createdAt              DateTime    @default(now())
+  updatedAt              DateTime    @updatedAt
   deletedAt              DateTime?
+  /// A photo still at an outside address (from before photos were stored
+  /// here). Copied into storage when the server can reach it; empty once
+  /// photoFileId is set.
   profilePicture         String?
-  requiresPasswordChange Boolean?  @default(true)
+  photoFileId            String?     @unique
+  photoFile              StoredFile? @relation("UserPhoto", fields: [photoFileId], references: [id], onDelete: SetNull)
+  requiresPasswordChange Boolean?    @default(true)
 
   // The person's record, kept by the library. Which fields apply depends on
   // the category; the others are left empty.
@@ -104,7 +109,12 @@ model Book {
   isbn         String        @unique
   description  String?
   publishedAt  DateTime
+  /// A cover at an outside address (ISBN lookup, or older Cloudinary
+  /// uploads), copied into storage when the server can reach it. Empty once
+  /// coverFileId is set.
   coverImage   String?
+  coverFileId  String?       @unique
+  coverFile    StoredFile?   @relation("BookCover", fields: [coverFileId], references: [id], onDelete: SetNull)
   pageCount    Int
   quantity     Int           @default(1)
   available    Int           @default(1)
@@ -306,9 +316,8 @@ model Institution {
   email           String?
   phone           String?
   website         String?
-  /// When the logo last changed (null: no logo). Part of the logo's URL, so
-  /// browsers fetch a new logo instead of showing a cached one.
-  logoUpdatedAt   DateTime?
+  logoFileId      String?         @unique
+  logoFile        StoredFile?     @relation("InstitutionLogo", fields: [logoFileId], references: [id], onDelete: SetNull)
   primaryColor    String          @default("#1F7454")
   accentColor     String          @default("#554485")
   defaultLanguage String          @default("fr")
@@ -322,6 +331,9 @@ model Institution {
   /// How long a returned copy is held for the next person in the queue.
   reservationHoldHours Int     @default(48)
 
+  /// Where new files are stored. Files already stored keep their driver.
+  storageDriver StorageDriver @default(LOCAL)
+
   setupCompletedAt DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
@@ -332,4 +344,40 @@ enum InstitutionType {
   SCHOOL
   INSTITUTE
   OTHER
+}
+
+/// Where a stored file's bytes are kept.
+enum StorageDriver {
+  /// Under STORAGE_ROOT on this server.
+  LOCAL
+  /// Cloudinary, configured with CLOUDINARY_URL.
+  CLOUDINARY
+}
+
+enum FileKind {
+  COVER
+  PHOTO
+  LOGO
+}
+
+/// One uploaded file. Served at /files/<id>; a replaced file gets a new id,
+/// so its address never changes and can be cached for good.
+model StoredFile {
+  id        String        @id @default(uuid())
+  kind      FileKind
+  driver    StorageDriver
+  /// The driver's name for the bytes: a path under STORAGE_ROOT, or a
+  /// Cloudinary public id.
+  key       String
+  mime      String
+  size      Int
+  sha256    String
+  createdAt DateTime      @default(now())
+
+  bookCover       Book?        @relation("BookCover")
+  userPhoto       User?        @relation("UserPhoto")
+  institutionLogo Institution? @relation("InstitutionLogo")
+
+  @@unique([driver, key])
+  @@index([kind, createdAt])
 }

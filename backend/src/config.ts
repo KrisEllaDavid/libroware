@@ -8,6 +8,7 @@
  */
 
 import "dotenv/config";
+import path from "node:path";
 
 export type Env = "development" | "production" | "test";
 
@@ -33,6 +34,11 @@ export interface Config {
   allowedOrigins: string[];
   /** Where uploaded files live. A bind-mounted host folder in the appliance. */
   storageRoot: string;
+  /**
+   * Whether Cloudinary can be chosen as the storage driver. The SDK reads
+   * CLOUDINARY_URL (cloudinary://KEY:SECRET@CLOUD) itself.
+   */
+  cloudinaryConfigured: boolean;
   /**
    * The one-time code the setup wizard asks for before it creates the first
    * administrator, so nobody else on the LAN can claim a fresh install.
@@ -110,7 +116,8 @@ function load(): Config {
       .split(",")
       .map((o) => o.trim())
       .filter(Boolean),
-    storageRoot: process.env.STORAGE_ROOT || "./data",
+    storageRoot: path.resolve(process.env.STORAGE_ROOT || "./data"),
+    cloudinaryConfigured: /^cloudinary:\/\/[^:]+:[^@]+@.+/.test(process.env.CLOUDINARY_URL ?? ""),
     setupCode: normaliseSetupCode(process.env.SETUP_CODE),
     notificationCron: process.env.NOTIFICATION_CRON || "0 8 * * *",
     smtp: readSmtp(),

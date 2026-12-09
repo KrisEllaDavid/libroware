@@ -6,6 +6,7 @@ import { SAVE_ACADEMIC_STRUCTURE } from '../../graphql/mutations';
 import { GET_ACADEMIC_STRUCTURE } from '../../graphql/queries';
 import type { AcademicStructure } from '../../types';
 import StructureEditor from '../academic/StructureEditor';
+import StorageCard from './StorageCard';
 import {
   type StructureDraft,
   sameStructure,
@@ -191,6 +192,8 @@ const SettingsPage: React.FC = () => {
       </Card>
 
       <AcademicStructureCard />
+
+      <StorageCard />
     </div>
   );
 };

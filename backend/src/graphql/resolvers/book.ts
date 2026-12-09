@@ -1,5 +1,8 @@
 import type { Author, Book, Category, Prisma } from "@prisma/client";
 import { type Ctx, type Page, page, requireAdmin, requireStaff, userError } from "../context.js";
+import { coverChange, coverUrl } from "../../services/covers.js";
+import { deleteFile } from "../../services/storage/files.js";
+import { copySoon } from "../../services/storage/remote.js";
 
 interface BookCreateInput {
   title: string;
@@ -91,14 +94,15 @@ export const bookResolvers = {
 
       const existing = await ctx.prisma.book.findUnique({ where: { isbn: input.isbn } });
       if (existing) throw userError("Book with this ISBN already exists");
+      const cover = coverChange(null, input.coverImage);
 
-      return ctx.prisma.book.create({
+      const created = await ctx.prisma.book.create({
         data: {
           title: input.title,
           isbn: input.isbn,
           description: input.description ?? null,
           publishedAt: parseDate(input.publishedAt),
-          coverImage: input.coverImage ?? null,
+          coverImage: cover?.coverImage ?? null,
           pageCount: input.pageCount,
           quantity: input.quantity,
           available: input.quantity,
@@ -107,6 +111,8 @@ export const bookResolvers = {
         },
         include: withRelations,
       });
+      if (created.coverImage) copySoon(ctx.prisma);
+      return created;
     },
 
     updateBook: async (_: unknown, { id, input }: { id: string; input: BookUpdateInput }, ctx: Ctx) => {
@@ -120,7 +126,11 @@ export const bookResolvers = {
       if (input.isbn != null) data.isbn = input.isbn;
       if (input.description !== undefined) data.description = input.description;
       if (input.publishedAt != null) data.publishedAt = parseDate(input.publishedAt);
-      if (input.coverImage !== undefined) data.coverImage = input.coverImage;
+      const cover = coverChange(book, input.coverImage);
+      if (cover) {
+        data.coverImage = cover.coverImage;
+        data.coverFile = { disconnect: true };
+      }
       if (input.pageCount != null) {
         if (input.pageCount < 1) throw userError("pageCount must be at least 1");
         data.pageCount = input.pageCount;
@@ -137,7 +147,12 @@ export const bookResolvers = {
         data.categories = { set: [], connect: input.categoryIds.map((categoryId) => ({ id: categoryId })) };
       }
 
-      return ctx.prisma.book.update({ where: { id }, data, include: withRelations });
+      const updated = await ctx.prisma.book.update({ where: { id }, data, include: withRelations });
+      if (cover) {
+        await deleteFile(ctx.prisma, book.coverFileId);
+        if (cover.coverImage) copySoon(ctx.prisma);
+      }
+      return updated;
     },
 
     deleteBook: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
@@ -171,16 +186,20 @@ export const bookResolvers = {
       const active = await ctx.prisma.borrow.count({ where: { bookId: id, status: "BORROWED" } });
       if (active > 0) throw userError("Cannot permanently delete a book with active borrows");
 
-      return ctx.prisma.$transaction(async (tx) => {
+      const deleted = await ctx.prisma.$transaction(async (tx) => {
         await tx.reservation.deleteMany({ where: { bookId: id } });
         await tx.review.deleteMany({ where: { bookId: id } });
         await tx.borrow.deleteMany({ where: { bookId: id } });
         return tx.book.delete({ where: { id } });
       });
+      await deleteFile(ctx.prisma, book.coverFileId);
+      return deleted;
     },
   },
 
   Book: {
+    coverImage: (parent: Book) => coverUrl(parent),
+
     // Usually loaded eagerly above; these cover queries that did not include them.
     authors: (parent: BookParent, _: unknown, ctx: Ctx) =>
       parent.authors ?? ctx.prisma.author.findMany({ where: { books: { some: { id: parent.id } } } }),

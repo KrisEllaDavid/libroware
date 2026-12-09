@@ -128,6 +128,27 @@ export interface LoanRule {
   maxRenewals: number;
 }
 
+/** Where a stored file's bytes are kept. */
+export type StorageDriver = 'LOCAL' | 'CLOUDINARY';
+
+export interface StorageStatus {
+  /** Where new files are stored. */
+  driver: StorageDriver;
+  /** The drivers this server can store new files with. */
+  available: StorageDriver[];
+  usage: { driver: StorageDriver; files: number; bytes: number }[];
+  /** Covers and photos still at an outside address. */
+  remoteImages: number;
+}
+
+export interface CopyRemoteResult {
+  copied: number;
+  dropped: number;
+  failed: number;
+  remaining: number;
+  offline: boolean;
+}
+
 export type NotificationType =
   | 'BORROW_REQUEST'
   | 'BORROW_APPROVED'

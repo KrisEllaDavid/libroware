@@ -1,5 +1,6 @@
 import React, { useState, useRef, ChangeEvent } from 'react';
 import { useMutation, gql } from '@apollo/client';
+import { assetUrl } from '../../config/api';
 import { Alert, Button, Icon } from '../ui';
 
 // GraphQL mutation for file uploads
@@ -197,7 +198,7 @@ const FileUpload: React.FC<FileUploadProps> = ({
       <div className="flex items-start gap-3">
         {(previewUrl || currentImageUrl) && (
           <img
-            src={previewUrl || currentImageUrl}
+            src={assetUrl((previewUrl || currentImageUrl) as string)}
             alt="Preview"
             className="h-20 w-20 shrink-0 rounded-lg border border-gray-200 object-cover shadow-xs dark:border-gray-700"
           />

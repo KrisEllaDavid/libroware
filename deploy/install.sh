@@ -150,7 +150,8 @@ SMTP_USER=
 SMTP_PASS=
 SMTP_FROM=
 
-# Cloudinary instead of local storage for images (optional).
+# Cloudinary (optional): an admin can then store new files there (Settings >
+# Files and storage). Files on Cloudinary are not in the backups.
 CLOUDINARY_URL=
 EOF
 chmod 600 "$ENV_FILE"

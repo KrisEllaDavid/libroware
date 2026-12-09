@@ -1,5 +1,5 @@
 import { gql } from '@apollo/client';
-import { ACADEMIC_STRUCTURE_FIELDS, INSTITUTION_FIELDS, MEMBER_RECORD_FIELDS } from './queries';
+import { ACADEMIC_STRUCTURE_FIELDS, INSTITUTION_FIELDS, MEMBER_RECORD_FIELDS, STORAGE_STATUS_FIELDS } from './queries';
 
 // User Mutations
 export const CREATE_USER = gql`
@@ -220,6 +220,19 @@ export const SAVE_ACADEMIC_STRUCTURE = gql`
     saveAcademicStructure(input: $input) { ...AcademicStructureFields }
   }
   ${ACADEMIC_STRUCTURE_FIELDS}
+`;
+
+export const SET_STORAGE_DRIVER = gql`
+  mutation SetStorageDriver($driver: StorageDriver!) {
+    setStorageDriver(driver: $driver) { ...StorageStatusFields }
+  }
+  ${STORAGE_STATUS_FIELDS}
+`;
+
+export const COPY_REMOTE_IMAGES = gql`
+  mutation CopyRemoteImages {
+    copyRemoteImages { copied dropped failed remaining offline }
+  }
 `;
 
 export const RENEW_BORROW = gql`

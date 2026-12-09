@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useQuery } from "@apollo/client/react";
 import { GET_BOOKS } from "../graphql/queries";
+import { assetUrl } from "../config/api";
 
 interface Book {
   id: string;
@@ -119,7 +120,7 @@ const Books: React.FC = () => {
               <div className="h-60 bg-gray-200 dark:bg-gray-700 flex items-center justify-center overflow-hidden">
                 {book.coverImage ? (
                   <img
-                    src={book.coverImage}
+                    src={assetUrl(book.coverImage)}
                     alt={book.title}
                     className="h-full w-full object-cover"
                   />

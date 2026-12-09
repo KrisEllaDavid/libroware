@@ -17,6 +17,7 @@ import { institutionResolvers } from "./institution.js";
 import { notificationResolvers } from "./notification.js";
 import { reservationResolvers } from "./reservation.js";
 import { reviewResolvers } from "./review.js";
+import { storageResolvers } from "./storage.js";
 import { uploadResolvers } from "./upload.js";
 import { userResolvers } from "./user.js";
 
@@ -36,6 +37,7 @@ const modules: ResolverMap[] = [
   analyticsResolvers,
   notificationResolvers,
   academicResolvers,
+  storageResolvers,
 ];
 
 function merge(maps: ResolverMap[]): ResolverMap {

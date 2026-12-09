@@ -12,11 +12,15 @@
  * the only way to test a late return without waiting for a real due date.
  * Development and staging databases only.
  *
+ * Covers are fetched from a small image server this script starts on
+ * 127.0.0.1, standing in for OpenLibrary.
+ *
  * Each run spends 21 of the 100 wrong passwords one address may send per
  * 15 minutes; after four quick runs, restart the API to reset the count.
  */
 
 import "dotenv/config";
+import { createServer } from "node:http";
 import { PrismaClient } from "@prisma/client";
 import sharp from "sharp";
 
@@ -51,6 +55,7 @@ async function gql(query, variables = {}, token = null) {
 }
 
 const code = (r) => r.errors?.[0]?.extensions?.code;
+const STORED = /^\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const message = (r) => r.errors?.[0]?.message ?? "";
 
 async function login(email, password) {
@@ -63,7 +68,22 @@ async function login(email, password) {
 }
 
 const stamp = Date.now();
-const created = { users: [], books: [], restoreRules: null, removeLogo: null, restoreStructure: null };
+const created = { users: [], books: [], restoreRules: null, removeLogo: null, restoreStructure: null, imageServer: null };
+
+/** Stands in for OpenLibrary: a cover, a one-pixel "no cover" image, a missing one and a web page. */
+async function startImageServer() {
+  const cover = await sharp({ create: { width: 300, height: 450, channels: 3, background: "#2e86c1" } }).png().toBuffer();
+  const pixel = await sharp({ create: { width: 1, height: 1, channels: 3, background: "#ffffff" } }).gif().toBuffer();
+  const server = createServer((req, res) => {
+    if (req.url?.startsWith("/cover.png")) res.writeHead(200, { "Content-Type": "image/png" }).end(cover);
+    else if (req.url === "/pixel.gif") res.writeHead(200, { "Content-Type": "image/gif" }).end(pixel);
+    else if (req.url === "/page") res.writeHead(200, { "Content-Type": "text/html" }).end("<h1>Sign in to the Wi-Fi</h1>");
+    else res.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  created.imageServer = server;
+  return `http://127.0.0.1:${server.address().port}`;
+}
 
 async function main() {
   const health = await fetch(API_URL.replace(/\/graphql$/, "/health")).then((r) => r.json());
@@ -175,7 +195,7 @@ async function main() {
   const jpeg = served?.ok ? await sharp(Buffer.from(await served.arrayBuffer())).metadata() : null;
   check(
     "a photo is stored on this server, cropped square",
-    photoUrl?.startsWith("/files/avatars/") && jpeg?.format === "jpeg" && jpeg.width === 400 && jpeg.height === 400,
+    STORED.test(photoUrl ?? "") && jpeg?.format === "jpeg" && jpeg.width === 400 && jpeg.height === 400,
     JSON.stringify({ up, status: served?.status, jpeg: jpeg && { f: jpeg.format, w: jpeg.width, h: jpeg.height } }),
   );
   const noPhoto = await updateUser(m1.id, { profilePicture: null }, lib.token);
@@ -291,6 +311,106 @@ async function main() {
   if (bookId) created.books.push(bookId);
   check("staff can create a book", !!bookId, message(bookRes));
 
+  // ── Stored files: covers, served by id, copied in from outside addresses ─
+  const origin = API_URL.replace(/\/graphql$/, "");
+  const coverOf = async (id) => (await gql(`query B($id: ID!) { book(id: $id) { coverImage } }`, { id }, admin.token)).data?.book?.coverImage;
+  const setCoverUrl = (coverImage, token = lib.token) =>
+    gql(`mutation U($id: ID!, $i: BookUpdateInput!) { updateBook(id: $id, input: $i) { coverImage } }`, { id: bookId, i: { coverImage } }, token);
+  const uploadCover = (image) =>
+    gql(
+      `mutation C($f: String!, $id: ID!) { uploadFile(file: $f, type: BOOK_COVER, id: $id) { url } }`,
+      { f: `data:image/png;base64,${image.toString("base64")}`, id: bookId },
+      lib.token,
+    );
+
+  const tall = await sharp({ create: { width: 1000, height: 2000, channels: 4, background: { r: 30, g: 80, b: 140, alpha: 0.5 } } }).png().toBuffer();
+  const coverUp = await uploadCover(tall);
+  const coverUrl = coverUp.data?.uploadFile.url;
+  const coverRes = coverUrl ? await fetch(origin + coverUrl) : null;
+  const coverBytes = coverRes?.ok ? Buffer.from(await coverRes.arrayBuffer()) : Buffer.alloc(0);
+  const coverMeta = coverBytes.length ? await sharp(coverBytes).metadata() : null;
+  check(
+    "an uploaded cover is stored here and served as a JPEG within 800×1200",
+    STORED.test(coverUrl ?? "") && (await coverOf(bookId)) === coverUrl &&
+      coverMeta?.format === "jpeg" && coverMeta.width === 600 && coverMeta.height === 1200,
+    JSON.stringify({ coverUp, status: coverRes?.status, meta: coverMeta && [coverMeta.format, coverMeta.width, coverMeta.height] }),
+  );
+  check(
+    "a stored file is cached for good and cannot be sniffed as another type",
+    /immutable/.test(coverRes?.headers.get("cache-control") ?? "") && coverRes?.headers.get("x-content-type-options") === "nosniff",
+    JSON.stringify(Object.fromEntries(coverRes?.headers ?? [])),
+  );
+  const part = coverUrl ? await fetch(origin + coverUrl, { headers: { Range: "bytes=10-19" } }) : null;
+  const partBytes = part ? Buffer.from(await part.arrayBuffer()) : Buffer.alloc(0);
+  check(
+    "a range of a stored file is served on its own",
+    part?.status === 206 && part.headers.get("content-range") === `bytes 10-19/${coverBytes.length}` && partBytes.equals(coverBytes.subarray(10, 20)),
+    JSON.stringify({ status: part?.status, range: part?.headers.get("content-range") }),
+  );
+  const past = coverUrl ? await fetch(origin + coverUrl, { headers: { Range: `bytes=${coverBytes.length}-` } }) : null;
+  const unchanged = coverUrl ? await fetch(origin + coverUrl, { headers: { "If-None-Match": coverRes?.headers.get("etag") ?? "" } }) : null;
+  check("...a range past the end is refused, and an unchanged file is not sent twice", past?.status === 416 && unchanged?.status === 304, JSON.stringify({ past: past?.status, unchanged: unchanged?.status }));
+
+  const sameCover = await setCoverUrl(coverUrl);
+  check("saving the book form with its cover unchanged keeps the cover", sameCover.data?.updateBook.coverImage === coverUrl, JSON.stringify(sameCover));
+  const badCover = await setCoverUrl("javascript:alert(1)");
+  check("a cover address that is not http(s) is refused", code(badCover) === "BAD_USER_INPUT", JSON.stringify(badCover));
+
+  const secondUp = await uploadCover(await sharp({ create: { width: 200, height: 300, channels: 3, background: "#16a085" } }).png().toBuffer());
+  const secondUrl = secondUp.data?.uploadFile.url;
+  const oldGone = coverUrl ? (await fetch(origin + coverUrl)).status : 0;
+  check("a new cover replaces the old one, which is deleted", STORED.test(secondUrl ?? "") && secondUrl !== coverUrl && oldGone === 404, JSON.stringify({ secondUp, oldGone }));
+
+  const images = await startImageServer();
+  const copyNow = (token = admin.token) =>
+    gql(`mutation { copyRemoteImages { copied dropped failed remaining offline } }`, {}, token);
+  const remote = `${images}/cover.png?isbn=${stamp}`;
+  const toRemote = await setCoverUrl(remote);
+  const secondGone = secondUrl ? (await fetch(origin + secondUrl)).status : 0;
+  check("a cover found by ISBN lookup is kept as its address at first", toRemote.data?.updateBook.coverImage === remote && secondGone === 404, JSON.stringify({ toRemote, secondGone }));
+  const libCopy = await copyNow(lib.token);
+  check("only an admin starts copying outside images", code(libCopy) === "FORBIDDEN", JSON.stringify(libCopy));
+  const copyRun = await copyNow();
+  const copiedUrl = await coverOf(bookId);
+  const copiedRes = STORED.test(copiedUrl ?? "") ? await fetch(origin + copiedUrl) : null;
+  check(
+    "an outside cover is copied into storage",
+    !!copyRun.data && copiedRes?.status === 200 && copiedRes.headers.get("content-type") === "image/jpeg",
+    JSON.stringify({ copyRun, copiedUrl }),
+  );
+
+  await setCoverUrl(`${images}/pixel.gif`);
+  await copyNow();
+  const afterPixel = await coverOf(bookId);
+  await setCoverUrl(`${images}/missing.jpg`);
+  await copyNow();
+  const afterMissing = await coverOf(bookId);
+  check("a one-pixel placeholder or a missing image is not kept as a cover", afterPixel === null && afterMissing === null, JSON.stringify({ afterPixel, afterMissing }));
+  await setCoverUrl(`${images}/page`);
+  const pageRun = await copyNow();
+  const afterPage = await coverOf(bookId);
+  check(
+    "a web page in place of an image (a captive portal) is tried again later, not cleared",
+    afterPage === `${images}/page` && pageRun.data?.copyRemoteImages.failed >= 1,
+    JSON.stringify({ pageRun, afterPage }),
+  );
+  const noCover = await setCoverUrl(null);
+  check("a cover can be removed", noCover.data?.updateBook.coverImage === null, JSON.stringify(noCover));
+
+  const libStorage = await gql(`{ storageStatus { driver } }`, {}, lib.token);
+  check("only an admin sees the storage settings", code(libStorage) === "FORBIDDEN", JSON.stringify(libStorage));
+  const storage = await gql(`{ storageStatus { driver available usage { driver files bytes } remoteImages } }`, {}, admin.token);
+  const st = storage.data?.storageStatus;
+  check(
+    "the storage settings show the driver and what is stored",
+    st?.available.includes("LOCAL") && st.available.includes(st.driver) && st.usage.some((u) => u.files > 0 && u.bytes > 0),
+    JSON.stringify(storage),
+  );
+  if (st && !st.available.includes("CLOUDINARY")) {
+    const noCloud = await gql(`mutation { setStorageDriver(driver: CLOUDINARY) { driver } }`, {}, admin.token);
+    check("Cloudinary cannot be chosen when the server has no CLOUDINARY_URL", code(noCloud) === "BAD_USER_INPUT", JSON.stringify(noCloud));
+  }
+
   // ── Privilege escalation ─────────────────────────────────────────────────
   const escalate = await gql(
     `mutation U($id: ID!) { updateUser(id: $id, input: { role: ADMIN }) { role } }`,
@@ -362,7 +482,6 @@ async function main() {
   check("a loan period of zero days is refused", code(badLoan) === "BAD_USER_INPUT", JSON.stringify(badLoan));
 
   // ── Logo: admin-only, stored as a trimmed PNG ────────────────────────────
-  const origin = API_URL.replace(/\/graphql$/, "");
   // A disc off-centre on a wide canvas, with a script that must never reach a browser.
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><script>alert(1)</script><circle cx="40" cy="40" r="30" fill="#1F4E8C"/></svg>`;
   const svgData = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
@@ -613,6 +732,7 @@ async function cleanup() {
   if (created.restoreRules) await created.restoreRules();
   if (created.restoreStructure) await created.restoreStructure();
   if (created.removeLogo) await created.removeLogo();
+  created.imageServer?.close();
   // Direct deletes: the checks above are what is being tested, not deletion.
   for (const id of created.users) {
     await prisma.notification.deleteMany({ where: { userId: id } });
