@@ -5,6 +5,7 @@
 
 import type { TFunction } from 'i18next';
 import type { Gender, MemberCategory, MemberRecord } from '../../types';
+import { unitPathLabel } from '../academic/structure';
 
 export const CATEGORIES: MemberCategory[] = ['STUDENT', 'TEACHER', 'STAFF', 'VISITOR'];
 
@@ -83,12 +84,25 @@ export function fieldPlaceholder(t: TFunction, field: CategoryField, category: M
   }
 }
 
+/**
+ * A record field as shown: the linked unit or level of the academic structure
+ * where there is one, the free text otherwise. `full` gives a unit with what it
+ * belongs to ("Faculté des Sciences › Informatique").
+ */
+export function recordValue(record: Partial<MemberRecord>, field: CategoryField, full = false): string | null {
+  if ((field === 'fieldOfStudy' || field === 'department') && record.unit) {
+    return full ? unitPathLabel(record.unit) : record.unit.name;
+  }
+  if (field === 'level' && record.academicLevel) return record.academicLevel.name;
+  return record[field] ?? null;
+}
+
 /** One line that says who someone is: "21A1234 · L2 · Computer science". */
 export function recordSummary(record: Partial<MemberRecord>): string {
   const category = record.category ?? 'STUDENT';
   return CATEGORY_FIELDS[category]
     .filter((field) => field !== 'idNumber')
-    .map((field) => record[field])
+    .map((field) => recordValue(record, field))
     .filter(Boolean)
     .join(' · ');
 }

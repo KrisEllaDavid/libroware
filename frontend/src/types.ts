@@ -48,6 +48,36 @@ export interface MemberRecord {
   position?: string | null;
   organisation?: string | null;
   idNumber?: string | null;
+  /** Where they belong in the academic structure; replaces fieldOfStudy or department. */
+  unit?: Pick<AcademicUnit, 'id' | 'kind' | 'name' | 'path'> | null;
+  /** Students: their level in the academic structure; replaces level. */
+  academicLevel?: Pick<AcademicLevel, 'id' | 'name'> | null;
+}
+
+export type UnitKind = 'FACULTY' | 'DEPARTMENT' | 'PROGRAMME';
+
+/** A faculty (or school), department or programme. */
+export interface AcademicUnit {
+  id: string;
+  kind: UnitKind;
+  name: string;
+  code: string | null;
+  parentId: string | null;
+  /** Names from the top of the tree down to this unit. */
+  path: string[];
+  memberCount: number;
+}
+
+export interface AcademicLevel {
+  id: string;
+  name: string;
+  memberCount: number;
+}
+
+export interface AcademicStructure {
+  units: AcademicUnit[];
+  /** In order, lowest first. */
+  levels: AcademicLevel[];
 }
 
 export interface User extends Partial<MemberRecord> {

@@ -1,5 +1,5 @@
 import { gql } from '@apollo/client';
-import { INSTITUTION_FIELDS, MEMBER_RECORD_FIELDS } from './queries';
+import { ACADEMIC_STRUCTURE_FIELDS, INSTITUTION_FIELDS, MEMBER_RECORD_FIELDS } from './queries';
 
 // User Mutations
 export const CREATE_USER = gql`
@@ -213,6 +213,13 @@ export const CREATE_BORROW = gql`
       status
     }
   }
+`;
+
+export const SAVE_ACADEMIC_STRUCTURE = gql`
+  mutation SaveAcademicStructure($input: AcademicStructureInput!) {
+    saveAcademicStructure(input: $input) { ...AcademicStructureFields }
+  }
+  ${ACADEMIC_STRUCTURE_FIELDS}
 `;
 
 export const RENEW_BORROW = gql`

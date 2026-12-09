@@ -129,7 +129,24 @@ export const MEMBER_RECORD_FIELDS = gql`
   fragment MemberRecordFields on User {
     category matricule gender nationality phone
     level fieldOfStudy department position organisation idNumber
+    unit { id kind name path }
+    academicLevel { id name }
   }
+`;
+
+export const ACADEMIC_STRUCTURE_FIELDS = gql`
+  fragment AcademicStructureFields on AcademicStructure {
+    units { id kind name code parentId path memberCount }
+    levels { id name memberCount }
+  }
+`;
+
+/** Library staff only. */
+export const GET_ACADEMIC_STRUCTURE = gql`
+  query GetAcademicStructure {
+    academicStructure { ...AcademicStructureFields }
+  }
+  ${ACADEMIC_STRUCTURE_FIELDS}
 `;
 
 export const GET_USERS = gql`

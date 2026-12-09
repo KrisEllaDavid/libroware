@@ -1,6 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useMutation, useQuery } from '@apollo/client';
 import { useTranslation } from 'react-i18next';
 import { assetUrl } from '../../config/api';
+import { SAVE_ACADEMIC_STRUCTURE } from '../../graphql/mutations';
+import { GET_ACADEMIC_STRUCTURE } from '../../graphql/queries';
+import type { AcademicStructure } from '../../types';
+import StructureEditor from '../academic/StructureEditor';
+import {
+  type StructureDraft,
+  sameStructure,
+  structureErrors,
+  structureInput,
+  toStructureDraft,
+} from '../academic/structure';
 import {
   useInstitution,
   useRemoveLogo,
@@ -177,7 +189,73 @@ const SettingsPage: React.FC = () => {
           onSave={onSaveRules}
         />
       </Card>
+
+      <AcademicStructureCard />
     </div>
+  );
+};
+
+/** Faculties, departments, programmes and levels: edited as a draft, saved in one go. */
+const AcademicStructureCard: React.FC = () => {
+  const { t } = useTranslation();
+  const { addToast } = useToast();
+  const { data, error } = useQuery<{ academicStructure: AcademicStructure }>(GET_ACADEMIC_STRUCTURE);
+  const [save, { loading: saving }] = useMutation<{ saveAcademicStructure: AcademicStructure }>(SAVE_ACADEMIC_STRUCTURE, {
+    errorPolicy: 'none',
+    // Member forms read the same query: give them the new structure at once.
+    update: (cache, { data: saved }) => {
+      if (saved) cache.writeQuery({ query: GET_ACADEMIC_STRUCTURE, data: { academicStructure: saved.saveAcademicStructure } });
+    },
+  });
+  const saved = useMemo(() => toStructureDraft(data?.academicStructure), [data]);
+  const [draft, setDraft] = useState<StructureDraft | null>(null);
+
+  // Start from the saved structure, and again after each save.
+  useEffect(() => {
+    if (data) setDraft(saved);
+  }, [data, saved]);
+
+  const onSave = async () => {
+    if (!draft) return;
+    try {
+      await save({ variables: { input: structureInput(draft) } });
+      addToast(t('structure.saved', 'Academic structure saved'), 'success');
+    } catch (e) {
+      addToast((e as Error).message, 'error');
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader
+        title={t('structure.title', 'Academic structure')}
+        description={t(
+          'structure.description',
+          'Faculties, departments, programmes and levels. Members are filed under them, so imports and reports can use them.'
+        )}
+      />
+      <CardBody>
+        {draft ? (
+          <StructureEditor draft={draft} onChange={setDraft} />
+        ) : error ? (
+          <p className="text-sm text-red-600 dark:text-red-400">{error.message}</p>
+        ) : (
+          <div className="space-y-3">
+            <Skeleton className="h-5 w-56" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        )}
+      </CardBody>
+      {draft && (
+        <SaveBar
+          dirty={!sameStructure(draft, saved)}
+          saving={saving}
+          disabled={structureErrors(draft, t).any}
+          onReset={() => setDraft(saved)}
+          onSave={onSave}
+        />
+      )}
+    </Card>
   );
 };
 

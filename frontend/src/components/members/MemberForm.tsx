@@ -3,10 +3,11 @@ import { useMutation, useQuery } from '@apollo/client';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { CREATE_USER, UPDATE_USER, UPLOAD_PROFILE_PICTURE } from '../../graphql/mutations';
-import { GET_MEMBER_FIELD_VALUES } from '../../graphql/queries';
+import { GET_ACADEMIC_STRUCTURE, GET_MEMBER_FIELD_VALUES } from '../../graphql/queries';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import type { Gender, MemberCategory, Role, User } from '../../types';
+import type { AcademicStructure, Gender, MemberCategory, Role, User } from '../../types';
+import { treeOrder } from '../academic/structure';
 import Modal from '../Modal';
 import { Alert, Avatar, Button, Checkbox, Icon, Input, SectionLabel, Segmented, Select } from '../ui';
 import {
@@ -39,6 +40,9 @@ interface MemberDraft {
   position: string;
   organisation: string;
   idNumber: string;
+  /** A unit or level of the academic structure, OTHER for free text, '' for none. */
+  unitId: string;
+  levelId: string;
   role: Role;
   password: string;
   requiresPasswordChange: boolean;
@@ -59,6 +63,8 @@ const toDraft = (user: User | null): MemberDraft => ({
   position: user?.position ?? '',
   organisation: user?.organisation ?? '',
   idNumber: user?.idNumber ?? '',
+  unitId: user?.unit?.id ?? (user?.fieldOfStudy || user?.department ? OTHER : ''),
+  levelId: user?.academicLevel?.id ?? (user?.level ? OTHER : ''),
   role: user?.role ?? 'USER',
   password: '',
   requiresPasswordChange: user ? !!user.requiresPasswordChange : true,
@@ -66,6 +72,8 @@ const toDraft = (user: User | null): MemberDraft => ({
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
+/** "Not in the list": the free-text field is used instead of a link. */
+const OTHER = '__other';
 
 function draftErrors(d: MemberDraft, creating: boolean, legacyStudent: boolean, t: TFunction) {
   const required = t('wizard.required', 'Required.');
@@ -92,7 +100,10 @@ function draftErrors(d: MemberDraft, creating: boolean, legacyStudent: boolean, 
 }
 
 /** The API input: record fields always (blank clears), account fields as allowed. */
-function toInput(d: MemberDraft, opts: { creating: boolean; canSetRole: boolean; isSelf: boolean }) {
+function toInput(
+  d: MemberDraft,
+  opts: { creating: boolean; canSetRole: boolean; isSelf: boolean; hasUnits: boolean; hasLevels: boolean }
+) {
   const blank = (v: string) => (v.trim() ? v.trim() : null);
   const input: Record<string, unknown> = {
     category: d.category,
@@ -104,6 +115,15 @@ function toInput(d: MemberDraft, opts: { creating: boolean; canSetRole: boolean;
     phone: blank(d.phone),
   };
   for (const field of CATEGORY_FIELDS[d.category]) input[field] = blank(d[field]);
+  // A link to the academic structure replaces the free text it stands for.
+  if (opts.hasUnits && d.category !== 'VISITOR') {
+    input.unitId = d.unitId && d.unitId !== OTHER ? d.unitId : null;
+    if (d.unitId !== OTHER) input[d.category === 'STUDENT' ? 'fieldOfStudy' : 'department'] = null;
+  }
+  if (opts.hasLevels && d.category === 'STUDENT') {
+    input.levelId = d.levelId && d.levelId !== OTHER ? d.levelId : null;
+    if (d.levelId !== OTHER) input.level = null;
+  }
   if (opts.canSetRole) input.role = d.role;
   if (d.password) input.password = d.password;
   if (!opts.isSelf) input.requiresPasswordChange = d.requiresPasswordChange;
@@ -198,6 +218,23 @@ const MemberForm: React.FC<{
   const [uploadPhoto, { loading: uploading }] = useMutation(UPLOAD_PROFILE_PICTURE, { errorPolicy: 'none' });
   const saving = creatingUser || updating || uploading;
 
+  // Where the institution has entered its structure, people are filed under it.
+  const { data: structureData } = useQuery<{ academicStructure: AcademicStructure }>(GET_ACADEMIC_STRUCTURE, {
+    skip: !open,
+  });
+  const structure = structureData?.academicStructure;
+  const hasUnits = !!structure?.units.length;
+  const hasLevels = !!structure?.levels.length;
+  const unitOptions = useMemo(() => {
+    const rows = treeOrder((structure?.units ?? []).map((u) => ({ ...u, key: u.id, parentKey: u.parentId })));
+    return rows.map(({ unit, depth }) => ({
+      id: unit.id,
+      kind: unit.kind,
+      // Indented under what it belongs to; native selects keep leading em spaces.
+      label: `${'\u2003'.repeat(depth)}${unit.name}${unit.code ? ` (${unit.code})` : ''}`,
+    }));
+  }, [structure]);
+
   const countries = useMemo(() => countriesByName(i18n.language), [i18n.language]);
   const nearby = useMemo(() => countries.filter((c) => NEARBY_COUNTRIES.includes(c.code)), [countries]);
 
@@ -224,7 +261,7 @@ const MemberForm: React.FC<{
       throw new Error('invalid');
     }
     setError(null);
-    const input = toInput(draft, { creating, canSetRole, isSelf });
+    const input = toInput(draft, { creating, canSetRole, isSelf, hasUnits, hasLevels });
     let saved: User;
     try {
       if (creating) {
@@ -412,6 +449,46 @@ const MemberForm: React.FC<{
                   autoCapitalize="characters"
                   maxLength={40}
                 />
+              ) : (field === 'level' && hasLevels) ||
+                ((field === 'fieldOfStudy' || field === 'department') && hasUnits) ? (
+                <div
+                  key={field}
+                  className={field === 'fieldOfStudy' ? 'space-y-2 sm:col-span-2' : 'space-y-2'}
+                >
+                  <Select
+                    label={fieldLabel(t, field, draft.category)}
+                    value={field === 'level' ? draft.levelId : draft.unitId}
+                    onChange={(e) => set(field === 'level' ? 'levelId' : 'unitId', e.target.value)}
+                  >
+                    <option value="">{t('members.notGiven', 'Not given')}</option>
+                    {field === 'level'
+                      ? structure!.levels.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.name}
+                          </option>
+                        ))
+                      : unitOptions
+                          // Teachers and staff belong to faculties and departments.
+                          .filter((o) => field === 'fieldOfStudy' || o.kind !== 'PROGRAMME' || o.id === draft.unitId)
+                          .map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.label}
+                            </option>
+                          ))}
+                    <option value={OTHER}>{t('members.notInList', 'Not in the list: type it')}</option>
+                  </Select>
+                  {(field === 'level' ? draft.levelId : draft.unitId) === OTHER && (
+                    <SuggestInput
+                      field={field}
+                      aria-label={fieldLabel(t, field, draft.category)}
+                      value={draft[field]}
+                      onChange={(e) => set(field, e.target.value)}
+                      placeholder={fieldPlaceholder(t, field, draft.category)}
+                      maxLength={120}
+                      autoFocus
+                    />
+                  )}
+                </div>
               ) : (
                 <SuggestInput
                   key={field}

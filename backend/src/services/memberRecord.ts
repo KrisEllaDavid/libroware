@@ -9,6 +9,10 @@
  *
  * Fields that do not apply to someone's category are kept empty, so a record
  * never shows a class for a visitor or an ID document for a student.
+ *
+ * Where the institution has entered its academic structure, a student links to
+ * a programme and a level, a teacher or staff member to a department (unitId,
+ * levelId); the free-text field the link stands for is then left empty.
  */
 
 import type { Gender, MemberCategory, Prisma, User } from "@prisma/client";
@@ -45,6 +49,8 @@ export interface MemberRecordInput {
   position?: string | null;
   organisation?: string | null;
   idNumber?: string | null;
+  unitId?: string | null;
+  levelId?: string | null;
 }
 
 /** Fields only library staff may set; a member may change their own phone. */
@@ -53,6 +59,8 @@ export const STAFF_ONLY_FIELDS = [
   "gender",
   "nationality",
   ...CATEGORY_SPECIFIC,
+  "unitId",
+  "levelId",
 ] as const satisfies readonly (keyof MemberRecordInput)[];
 
 const LABELS: Record<CategoryField, string> = {
@@ -124,6 +132,21 @@ export function memberRecord(input: MemberRecordInput, existing: User | null) {
     if (value === undefined) continue;
     data[field] = field === "matricule" ? normaliseMatricule(value) : text(value, LABELS[field]);
   }
+
+  // Links to the academic structure: a unit for everyone but visitors, a level
+  // for students. A link replaces the free text it stands for.
+  const links = { unitId: category !== "VISITOR", levelId: category === "STUDENT" };
+  for (const field of ["unitId", "levelId"] as const) {
+    if (!links[field]) {
+      if (existing?.[field] != null || !existing) data[field] = null;
+    } else if (input[field] !== undefined) {
+      data[field] = input[field] || null;
+    }
+  }
+  const unitId = data.unitId !== undefined ? data.unitId : (existing?.unitId ?? null);
+  if (unitId) data[category === "STUDENT" ? "fieldOfStudy" : "department"] = null;
+  const levelId = data.levelId !== undefined ? data.levelId : (existing?.levelId ?? null);
+  if (levelId) data.level = null;
 
   // Students are known by their matricule. Accounts made before records existed
   // may lack one; they can still be edited, but no student loses theirs.

@@ -36,6 +36,10 @@ type User {
   organisation: String
   "Visitors: the number on the identity document they showed."
   idNumber: String
+  "Where they belong in the academic structure: a student's programme, a teacher's department."
+  unit: AcademicUnit
+  "Students: their level in the academic structure."
+  academicLevel: AcademicLevel
   "The loan rules of their category."
   loanRule: LoanRule!
   borrowedBooks: [Borrow!]!
@@ -272,6 +276,65 @@ input CompleteSetupInput {
   rules: LibraryRulesInput!
   "Required while no administrator exists; ignored otherwise."
   admin: SetupAdminInput
+  "Left out: no structure yet (it can be entered later in Settings)."
+  structure: AcademicStructureInput
+}
+
+enum UnitKind {
+  FACULTY
+  DEPARTMENT
+  PROGRAMME
+}
+
+"A faculty (or school), department or programme."
+type AcademicUnit {
+  id: ID!
+  kind: UnitKind!
+  name: String!
+  code: String
+  parentId: ID
+  "Names from the top of the tree down to this unit."
+  path: [String!]!
+  "Members linked to it (not counting those under it)."
+  memberCount: Int!
+}
+
+"A level or class, e.g. L2 or Terminale."
+type AcademicLevel {
+  id: ID!
+  name: String!
+  memberCount: Int!
+}
+
+type AcademicStructure {
+  "Parents before children within each branch; in the order they were entered."
+  units: [AcademicUnit!]!
+  "In order, lowest first."
+  levels: [AcademicLevel!]!
+}
+
+input AcademicUnitInput {
+  "Names the unit within this input, so children can refer to a new parent."
+  key: String!
+  "Set for a unit already saved."
+  id: ID
+  kind: UnitKind!
+  name: String!
+  code: String
+  "The key of the unit it belongs to; left out at the top."
+  parentKey: String
+}
+
+input AcademicLevelInput {
+  id: ID
+  name: String!
+}
+
+"The whole structure: what is left out is deleted (its members keep the name as text)."
+input AcademicStructureInput {
+  units: [AcademicUnitInput!]!
+  "In order, lowest first."
+  levels: [AcademicLevelInput!]!
 }
 
 type SetupResult {
@@ -360,6 +423,10 @@ input UserCreateInput {
   position: String
   organisation: String
   idNumber: String
+  "A unit of the academic structure (not for visitors); replaces the free-text field of study or department."
+  unitId: ID
+  "Students: a level of the academic structure; replaces the free-text level."
+  levelId: ID
 }
 
 "Fields left out are kept; null or blank ones are cleared."
@@ -387,6 +454,10 @@ input UserUpdateInput {
   position: String
   organisation: String
   idNumber: String
+  "A unit of the academic structure (not for visitors); replaces the free-text field of study or department."
+  unitId: ID
+  "Students: a level of the academic structure; replaces the free-text level."
+  levelId: ID
 }
 
 input BookCreateInput {
@@ -474,6 +545,8 @@ type Query {
   users(skip: Int, take: Int, search: String, category: MemberCategory): [User!]!
   memberFieldValues(field: MemberTextField!): [String!]!
   usersCount(search: String, category: MemberCategory): Int!
+  "Library staff."
+  academicStructure: AcademicStructure!
 
   # Book queries
   book(id: ID!): Book
@@ -598,6 +671,8 @@ type Mutation {
   uploadLogo(imageData: String!): Institution!
   removeLogo: Institution!
   updateLibraryRules(input: LibraryRulesInput!): Institution!
+  "Admins. Replaces the whole academic structure."
+  saveAcademicStructure(input: AcademicStructureInput!): AcademicStructure!
 
   # Fine mutations
   waiveFine(borrowId: ID!): Fine!

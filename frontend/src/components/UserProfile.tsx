@@ -9,6 +9,7 @@ import { fmtShort } from "../utils/date";
 import ProfileEditor from "./ProfileEditor";
 import {
   CATEGORY_FIELDS,
+  recordValue,
   type CategoryField,
   categoryLabel,
   countryName,
@@ -313,7 +314,8 @@ const RecordCard: React.FC<{ member: User; isSelf: boolean }> = ({ member, isSel
   const category = member.category ?? "STUDENT";
   const fields = CATEGORY_FIELDS[category];
   // Other members' records come back empty: nothing to show.
-  const hasAny = [...fields, "gender", "nationality", "phone"].some((f) => member[f as keyof User]);
+  const hasAny =
+    fields.some((f) => recordValue(member, f)) || ["gender", "nationality", "phone"].some((f) => member[f as keyof User]);
   if (!isSelf && !hasAny) return null;
   const none = <span className="text-gray-400 dark:text-gray-500">{t("members.notRecorded", "Not recorded")}</span>;
 
@@ -333,7 +335,7 @@ const RecordCard: React.FC<{ member: User; isSelf: boolean }> = ({ member, isSel
           <div className="divide-y divide-gray-100 dark:divide-gray-800">
             {fields.map((field) => (
               <Detail key={field} icon={FIELD_ICONS[field]} label={fieldLabel(t, field, category)}>
-                {member[field] || none}
+                {recordValue(member, field, true) || none}
               </Detail>
             ))}
           </div>

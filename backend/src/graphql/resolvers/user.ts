@@ -7,6 +7,7 @@ import {
   signupPerAddress,
   tooManyAttempts,
 } from "../../services/attempts.js";
+import { checkAcademicLinks } from "../../services/academicStructure.js";
 import { deleteAvatar, isStoredAvatar } from "../../services/avatars.js";
 import { getInstitution } from "../../services/institution.js";
 import { HELD_STATUSES, getLoanRule } from "../../services/loanRules.js";
@@ -250,6 +251,7 @@ export const userResolvers = {
       if (existing) throw userError("User with this email already exists");
       const record = memberRecord(input, null);
       await checkMatriculeFree(ctx.prisma, record.matricule, null);
+      await checkAcademicLinks(ctx.prisma, record);
 
       return ctx.prisma.user
         .create({
@@ -305,6 +307,7 @@ export const userResolvers = {
       if (input.profilePicture === null) data.profilePicture = null;
       if (isAdmin && input.role != null) data.role = input.role;
       await checkMatriculeFree(ctx.prisma, data.matricule as string | null | undefined, id);
+      await checkAcademicLinks(ctx.prisma, data);
 
       const email = input.email?.trim();
       if (email && email !== existing.email) {

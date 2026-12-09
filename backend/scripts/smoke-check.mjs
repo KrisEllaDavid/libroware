@@ -63,7 +63,7 @@ async function login(email, password) {
 }
 
 const stamp = Date.now();
-const created = { users: [], books: [], restoreRules: null, removeLogo: null };
+const created = { users: [], books: [], restoreRules: null, removeLogo: null, restoreStructure: null };
 
 async function main() {
   const health = await fetch(API_URL.replace(/\/graphql$/, "/health")).then((r) => r.json());
@@ -188,6 +188,98 @@ async function main() {
     "a record keeps only the fields of its category",
     v?.category === "VISITOR" && v.organisation === "Lycée de Test" && v.matricule === null && v.level === null,
     JSON.stringify(visitor),
+  );
+
+  // ── Academic structure: admins shape it, members link to it ──────────────
+  const structureFields = `units { id kind name code parentId path memberCount } levels { id name memberCount }`;
+  const saveStructure = (input, token = admin.token) =>
+    gql(`mutation S($i: AcademicStructureInput!) { saveAcademicStructure(input: $i) { ${structureFields} } }`, { i: input }, token);
+  const asInput = (s) => ({
+    units: s.units.map((u) => ({ key: u.id, id: u.id, kind: u.kind, name: u.name, code: u.code, parentKey: u.parentId })),
+    levels: s.levels.map((l) => ({ id: l.id, name: l.name })),
+  });
+  const structureRead = await gql(`{ academicStructure { ${structureFields} } }`, {}, admin.token);
+  const before = structureRead.data?.academicStructure;
+  if (!before) throw new Error(`academicStructure failed: ${message(structureRead)}`);
+  created.restoreStructure = () => saveStructure(asInput(before));
+
+  const memberStructure = await gql(`{ academicStructure { units { id } } }`, {}, s1.token);
+  check("a member cannot read the academic structure", code(memberStructure) === "FORBIDDEN", JSON.stringify(memberStructure));
+  const libStructure = await saveStructure(asInput(before), lib.token);
+  check("a librarian cannot change the academic structure", code(libStructure) === "FORBIDDEN", JSON.stringify(libStructure));
+  const nested = await saveStructure({
+    units: [
+      { key: "p", kind: "PROGRAMME", name: `Smoke P ${stamp}` },
+      { key: "c", kind: "PROGRAMME", name: `Smoke C ${stamp}`, parentKey: "p" },
+    ],
+    levels: [],
+  });
+  check("nothing can go under a programme", code(nested) === "BAD_USER_INPUT", JSON.stringify(nested));
+  const twins = await saveStructure({
+    units: [
+      { key: "f", kind: "FACULTY", name: `Smoke F ${stamp}` },
+      { key: "a", kind: "DEPARTMENT", name: "Informatique", parentKey: "f" },
+      { key: "b", kind: "DEPARTMENT", name: "informatique", parentKey: "f" },
+    ],
+    levels: [],
+  });
+  check("two units with the same name cannot share a parent", code(twins) === "BAD_USER_INPUT", JSON.stringify(twins));
+
+  const base = asInput(before);
+  const faculty = `Smoke Faculté ${stamp}`;
+  const grown = await saveStructure({
+    units: [
+      ...base.units,
+      { key: "f", kind: "FACULTY", name: faculty, code: `SF${stamp}` },
+      { key: "d", kind: "DEPARTMENT", name: "Smoke Informatique", parentKey: "f" },
+      { key: "p", kind: "PROGRAMME", name: "Smoke Licence", parentKey: "d" },
+    ],
+    levels: [...base.levels, { name: `SMK-L1-${stamp}` }, { name: `SMK-L2-${stamp}` }],
+  });
+  const programme = grown.data?.saveAcademicStructure.units.find((u) => u.name === "Smoke Licence" && u.path[0] === faculty);
+  const level = grown.data?.saveAcademicStructure.levels.find((l) => l.name === `SMK-L2-${stamp}`);
+  check(
+    "an admin can enter faculties, departments, programmes and levels",
+    programme?.path.join(" > ") === `${faculty} > Smoke Informatique > Smoke Licence` && !!level,
+    JSON.stringify(grown),
+  );
+
+  const linkQuery = `query U($id: ID!) { user(id: $id) { fieldOfStudy level unit { id name path } academicLevel { name } } }`;
+  const linked = await updateUser(m1.id, { unitId: programme?.id, levelId: level?.id, fieldOfStudy: "ignored" }, lib.token);
+  const seenLinked = (await gql(linkQuery, { id: m1.id }, lib.token)).data?.user;
+  check(
+    "a student can be linked to a programme and a level",
+    !!linked.data && seenLinked?.unit?.id === programme?.id && seenLinked.academicLevel?.name === level?.name &&
+      seenLinked.fieldOfStudy === null,
+    JSON.stringify({ linked, seenLinked }),
+  );
+  const peekLinked = (await gql(linkQuery, { id: m1.id }, s2.token)).data?.user;
+  check("other members cannot see where someone studies", peekLinked?.unit === null && peekLinked.academicLevel === null, JSON.stringify(peekLinked));
+  const badLink = await updateUser(m1.id, { unitId: "00000000-0000-0000-0000-000000000000" }, lib.token);
+  check("a link to a unit that does not exist is refused", code(badLink) === "BAD_USER_INPUT", JSON.stringify(badLink));
+
+  const current = asInput(grown.data.saveAcademicStructure);
+  const renamed = await saveStructure({
+    ...current,
+    units: current.units.map((u) => (u.id === programme.id ? { ...u, name: "Smoke Licence Informatique" } : u)),
+  });
+  const afterRename = (await gql(linkQuery, { id: m1.id }, lib.token)).data?.user;
+  check(
+    "renaming a programme renames it on its members' records",
+    !!renamed.data && afterRename?.unit?.name === "Smoke Licence Informatique" &&
+      renamed.data.saveAcademicStructure.units.find((u) => u.id === programme.id)?.memberCount === 1,
+    JSON.stringify({ renamed: message(renamed), afterRename }),
+  );
+  const pruned = await saveStructure({
+    units: current.units.filter((u) => u.id !== programme.id),
+    levels: current.levels.filter((l) => l.id !== level.id),
+  });
+  const afterPrune = (await gql(linkQuery, { id: m1.id }, lib.token)).data?.user;
+  check(
+    "removing a programme or level keeps its name on its members' records",
+    !!pruned.data && afterPrune?.unit === null && afterPrune.academicLevel === null &&
+      afterPrune.fieldOfStudy === "Smoke Licence Informatique" && afterPrune.level === level.name,
+    JSON.stringify({ pruned: message(pruned), afterPrune }),
   );
 
   const bookRes = await gql(
@@ -519,6 +611,7 @@ async function main() {
 async function cleanup() {
   // Through the API, which caches the settings.
   if (created.restoreRules) await created.restoreRules();
+  if (created.restoreStructure) await created.restoreStructure();
   if (created.removeLogo) await created.removeLogo();
   // Direct deletes: the checks above are what is being tested, not deletion.
   for (const id of created.users) {

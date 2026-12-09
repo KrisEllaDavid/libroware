@@ -8,48 +8,94 @@ datasource db {
 }
 
 model User {
-  id                     String         @id @default(uuid())
-  email                  String         @unique
+  id                     String    @id @default(uuid())
+  email                  String    @unique
   password               String
   firstName              String
   lastName               String
-  role                   Role           @default(USER)
-  createdAt              DateTime       @default(now())
-  updatedAt              DateTime       @updatedAt
+  role                   Role      @default(USER)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
   deletedAt              DateTime?
   profilePicture         String?
-  requiresPasswordChange Boolean?       @default(true)
+  requiresPasswordChange Boolean?  @default(true)
 
   // The person's record, kept by the library. Which fields apply depends on
   // the category; the others are left empty.
-  category               MemberCategory @default(STUDENT)
+  category      MemberCategory @default(STUDENT)
   /// Student or staff ID, upper-case. Unique when set.
-  matricule              String?        @unique
-  gender                 Gender?
+  matricule     String?        @unique
+  gender        Gender?
   /// ISO 3166-1 alpha-2 code, e.g. CM.
-  nationality            String?
-  phone                  String?
-  /// Students: class or level, e.g. "L2" or "Terminale C".
-  level                  String?
-  /// Students: field of study.
-  fieldOfStudy           String?
-  /// Teachers and staff.
-  department             String?
-  position               String?
+  nationality   String?
+  phone         String?
+  /// Students: class or level, e.g. "L2" or "Terminale C". Free text, for
+  /// levels not in the academic structure; empty when levelId is set.
+  level         String?
+  /// Students: field of study, as free text; empty when unitId is set.
+  fieldOfStudy  String?
+  /// Teachers and staff, as free text; empty when unitId is set.
+  department    String?
+  position      String?
   /// Visitors: the school, company or organisation they come from.
-  organisation           String?
+  organisation  String?
   /// Visitors: the number on the identity document they showed.
-  idNumber               String?
+  idNumber      String?
+  /// Where they belong in the academic structure: a student's programme (or
+  /// department, or faculty), a teacher's or staff member's department.
+  unitId        String?
+  unit          AcademicUnit?  @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  /// Students: their level from the academic structure.
+  levelId       String?
+  academicLevel AcademicLevel? @relation(fields: [levelId], references: [id], onDelete: SetNull)
 
-  borrowedBooks          Borrow[]
-  reviews                Review[]       @relation("UserReviews")
-  fines                  Fine[]
-  reservations           Reservation[]
-  notifications          Notification[]
+  borrowedBooks Borrow[]
+  reviews       Review[]       @relation("UserReviews")
+  fines         Fine[]
+  reservations  Reservation[]
+  notifications Notification[]
 
   @@index([role])
   @@index([category])
   @@index([deletedAt])
+  @@index([unitId])
+  @@index([levelId])
+}
+
+enum UnitKind {
+  FACULTY
+  DEPARTMENT
+  PROGRAMME
+}
+
+/// The institution's faculties (or schools), departments and programmes, as a
+/// tree: a faculty holds departments and programmes, a department programmes.
+/// Any of them may also stand at the top, for institutions without faculties.
+model AcademicUnit {
+  id        String         @id @default(uuid())
+  kind      UnitKind
+  name      String
+  /// Short code, e.g. "FS" or "INFO". Unique when set (checked on save).
+  code      String?
+  parentId  String?
+  parent    AcademicUnit?  @relation("UnitTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children  AcademicUnit[] @relation("UnitTree")
+  sortOrder Int            @default(0)
+  members   User[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([parentId])
+}
+
+/// Levels or classes, in order: L1, L2 … M2, or 6e … Terminale.
+model AcademicLevel {
+  id        String   @id @default(uuid())
+  name      String
+  sortOrder Int      @default(0)
+  members   User[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
 
 model Book {
@@ -114,20 +160,20 @@ model Borrow {
 }
 
 model Fine {
-  id         String    @id @default(uuid())
-  borrowId   String    @unique
-  userId     String
-  amount     Float
-  dailyRate  Float
+  id          String    @id @default(uuid())
+  borrowId    String    @unique
+  userId      String
+  amount      Float
+  dailyRate   Float
   daysOverdue Int
-  waived     Boolean   @default(false)
-  waivedBy   String?
-  waivedAt   DateTime?
-  paidAt     DateTime?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
-  borrow     Borrow    @relation(fields: [borrowId], references: [id], onDelete: Cascade)
-  user       User      @relation(fields: [userId], references: [id])
+  waived      Boolean   @default(false)
+  waivedBy    String?
+  waivedAt    DateTime?
+  paidAt      DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  borrow      Borrow    @relation(fields: [borrowId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id])
 
   @@index([userId])
   @@index([borrowId])
@@ -252,33 +298,33 @@ model AuditLog {
 /// The institution this installation serves: always one row, id 1, inserted by
 /// its migration. setupCompletedAt stays null until the setup wizard finishes.
 model Institution {
-  id                   Int             @id @default(1)
-  name                 String          @default("")
-  shortName            String          @default("")
-  type                 InstitutionType @default(UNIVERSITY)
-  address              String?
-  email                String?
-  phone                String?
-  website              String?
+  id              Int             @id @default(1)
+  name            String          @default("")
+  shortName       String          @default("")
+  type            InstitutionType @default(UNIVERSITY)
+  address         String?
+  email           String?
+  phone           String?
+  website         String?
   /// When the logo last changed (null: no logo). Part of the logo's URL, so
   /// browsers fetch a new logo instead of showing a cached one.
-  logoUpdatedAt        DateTime?
-  primaryColor         String          @default("#1F7454")
-  accentColor          String          @default("#554485")
-  defaultLanguage      String          @default("fr")
+  logoUpdatedAt   DateTime?
+  primaryColor    String          @default("#1F7454")
+  accentColor     String          @default("#554485")
+  defaultLanguage String          @default("fr")
 
   // ── Library rules ──
   /// Off: no fines are recorded, and nothing about fines is shown anywhere.
-  finesEnabled         Boolean         @default(false)
-  fineRatePerDay       Float           @default(100)
+  finesEnabled         Boolean @default(false)
+  fineRatePerDay       Float   @default(100)
   /// ISO 4217 code; XAF is the Central African CFA franc.
-  currency             String          @default("XAF")
+  currency             String  @default("XAF")
   /// How long a returned copy is held for the next person in the queue.
-  reservationHoldHours Int             @default(48)
+  reservationHoldHours Int     @default(48)
 
-  setupCompletedAt     DateTime?
-  createdAt            DateTime        @default(now())
-  updatedAt            DateTime        @updatedAt
+  setupCompletedAt DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 }
 
 enum InstitutionType {

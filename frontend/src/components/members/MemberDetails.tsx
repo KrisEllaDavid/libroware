@@ -4,7 +4,15 @@ import { useInstitution } from '../../context/InstitutionContext';
 import type { User } from '../../types';
 import Modal from '../Modal';
 import { Avatar, SectionLabel, Tag } from '../ui';
-import { CATEGORY_FIELDS, categoryLabel, countryName, fieldLabel, genderLabel, recordSummary } from './memberFields';
+import {
+  CATEGORY_FIELDS,
+  categoryLabel,
+  countryName,
+  fieldLabel,
+  genderLabel,
+  recordSummary,
+  recordValue,
+} from './memberFields';
 
 export const roleTone = (role: string) => (role === 'ADMIN' ? 'accent' : role === 'LIBRARIAN' ? 'info' : 'neutral');
 
@@ -80,7 +88,7 @@ const MemberDetails: React.FC<{
           <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
             {CATEGORY_FIELDS[category].map((field) => (
               <Item key={field} label={fieldLabel(t, field, category)} mono={field === 'matricule'}>
-                {member[field]}
+                {recordValue(member, field, true)}
               </Item>
             ))}
           </dl>

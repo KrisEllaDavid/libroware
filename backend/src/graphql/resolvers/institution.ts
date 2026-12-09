@@ -3,6 +3,12 @@ import bcrypt from "bcryptjs";
 import type { Institution, InstitutionType, Prisma, User } from "@prisma/client";
 import { config, normaliseSetupCode } from "../../config.js";
 import type { DbTx } from "../../db.js";
+import {
+  type StructureInput,
+  checkStructure,
+  forgetStructure,
+  saveStructure,
+} from "../../services/academicStructure.js";
 import { setupPerAddress, tooManyAttempts } from "../../services/attempts.js";
 import { deleteLogo, logoUrl, saveLogo } from "../../services/branding.js";
 import {
@@ -54,6 +60,7 @@ interface CompleteSetupInput {
   profile: InstitutionProfileInput;
   rules: LibraryRulesInput;
   admin?: SetupAdminInput | null;
+  structure?: StructureInput | null;
 }
 
 const MAX_HOLD_HOURS = 24 * 30;
@@ -196,6 +203,8 @@ function checkSetupCode(ctx: Ctx, code: string | null | undefined): void {
 async function completeSetup(ctx: Ctx, input: CompleteSetupInput) {
   const data = { ...profile(input.profile), ...libraryRules(input.rules) };
   const loanRules = input.rules.loanRules ? checkLoanRules(input.rules.loanRules) : null;
+  // Checked now, before the code or password is looked at; saved in the transaction.
+  if (input.structure) checkStructure(input.structure, { units: [], levels: [] });
   await getInstitution(ctx.prisma); // makes sure the row exists before it is locked
 
   // A fresh install proves it is the installer with the setup code and creates
@@ -243,14 +252,16 @@ async function completeSetup(ctx: Ctx, input: CompleteSetupInput) {
     }
 
     if (loanRules) await saveLoanRules(tx, loanRules);
+    if (input.structure) await saveStructure(tx, input.structure);
     const institution = await tx.institution.update({
       where: { id: INSTITUTION_ID },
       data: { ...data, setupCompletedAt: new Date() },
     });
     return { institution, user };
-  });
+  }, { timeout: 30_000 });
   forgetInstitution();
   forgetLoanRules();
+  forgetStructure();
 
   return { institution, auth: user ? startSession(ctx, user) : null };
 }

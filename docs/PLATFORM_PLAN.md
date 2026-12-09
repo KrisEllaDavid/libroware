@@ -189,6 +189,13 @@ Progress:
       waiting for the book; the desk can renew or extend any loan, and its extensions count as
       renewals. The desk's checkout starts from the member's period and shows how many books
       they hold.
+- [x] Academic structure (2026-12-10): faculties (or schools), departments and programmes as a
+      tree, and an ordered list of levels (with LMD and secondary presets). An optional wizard
+      step, and a card under **Settings**; both edit a draft that is saved in one go. Members
+      link to it: a student to a programme and a level, a teacher or staff member to a
+      department, picked from lists in the member form ("not in the list" keeps free text).
+      Renaming a unit renames it on every record; removing one keeps its name as text on the
+      records filed under it.
 
 ## 6. Phase 3 & 4: Storage, e-books and imports
 

@@ -7,6 +7,14 @@ import { useAuth } from '../../context/AuthContext';
 import { rememberInstitution, useInstitution, useUploadLogo } from '../../context/InstitutionContext';
 import { useToast } from '../../context/ToastContext';
 import type { Institution, User } from '../../types';
+import StructureEditor from '../academic/StructureEditor';
+import {
+  EMPTY_STRUCTURE,
+  type StructureDraft,
+  structureErrors,
+  structureInput,
+  structureSummary,
+} from '../academic/structure';
 import { categoryLabel, loanRuleSummary } from '../members/memberFields';
 import { Alert, Button, Card, CardBody, CardFooter, Icon, Input, SectionLabel, cn } from '../ui';
 import {
@@ -24,7 +32,7 @@ import {
   toRulesDraft,
 } from '../settings/forms';
 
-type Step = 'code' | 'profile' | 'rules' | 'admin' | 'review';
+type Step = 'code' | 'profile' | 'rules' | 'structure' | 'admin' | 'review';
 
 interface AdminDraft {
   firstName: string;
@@ -55,14 +63,17 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
   const { addToast } = useToast();
 
   const steps: Step[] = needsAdmin
-    ? ['code', 'profile', 'rules', 'admin', 'review']
-    : ['profile', 'rules', 'review'];
+    ? ['code', 'profile', 'rules', 'structure', 'admin', 'review']
+    : ['profile', 'rules', 'structure', 'review'];
   const [step, setStep] = useState<Step>(steps[0]);
   const index = steps.indexOf(step);
 
   const [code, setCode] = useState('');
   const [profile, setProfile] = useState(() => toProfileDraft(institution!));
   const [rules, setRules] = useState(() => toRulesDraft(institution!));
+  // Optional: an empty structure is simply not sent.
+  const [structure, setStructure] = useState<StructureDraft>(EMPTY_STRUCTURE);
+  const structureEmpty = structure.units.length === 0 && structure.levels.length === 0;
   // A data URL, uploaded once setup is complete (only an administrator may).
   const [logo, setLogo] = useState<string | null>(null);
   const [admin, setAdmin] = useState<AdminDraft>({ firstName: '', lastName: '', email: '', password: '', confirm: '' });
@@ -112,6 +123,7 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
     const invalid =
       (step === 'profile' && hasErrors(profileErrors(profile, t))) ||
       (step === 'rules' && hasErrors(rulesErrors(rules, t))) ||
+      (step === 'structure' && structureErrors(structure, t).any) ||
       (step === 'admin' && hasErrors(adminErrors));
     if (invalid) {
       setShowErrors(true);
@@ -137,6 +149,7 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
             }),
             profile: profileInput(profile),
             rules: rulesInput(rules),
+            ...(!structureEmpty && { structure: structureInput(structure) }),
           },
         },
       });
@@ -174,6 +187,7 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
     code: t('wizard.steps.code', 'Setup code'),
     profile: t('wizard.steps.profile', 'Institution'),
     rules: t('wizard.steps.rules', 'Library rules'),
+    structure: t('wizard.steps.structure', 'Structure'),
     admin: t('wizard.steps.admin', 'Administrator'),
     review: t('wizard.steps.review', 'Review'),
   };
@@ -335,6 +349,18 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
                 </>
               )}
 
+              {step === 'structure' && (
+                <>
+                  <p className="text-sm leading-relaxed text-gray-600 dark:text-gray-300">
+                    {t(
+                      'wizard.structureIntro',
+                      'Optional. Your faculties, departments, programmes and levels let you file each member under them, and count loans by faculty. Skip this if you prefer: it can be filled in later in Settings.'
+                    )}
+                  </p>
+                  <StructureEditor draft={structure} onChange={setStructure} />
+                </>
+              )}
+
               {step === 'admin' && (
                 <>
                   <p className="text-sm leading-relaxed text-gray-600 dark:text-gray-300">
@@ -439,6 +465,13 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
                       defaultValue: `Held ${rules.reservationHoldHours} hours for pickup`,
                     })}
                   </ReviewRow>
+                  <ReviewRow label={t('structure.title', 'Academic structure')} onEdit={() => go('structure')}>
+                    {structureSummary(t, structure) ?? (
+                      <span className="text-gray-500 dark:text-gray-400">
+                        {t('wizard.reviewNoStructure', 'Not now: it can be added in Settings')}
+                      </span>
+                    )}
+                  </ReviewRow>
                   {needsAdmin && (
                     <ReviewRow label={t('wizard.steps.admin', 'Administrator')} onEdit={() => go('admin')}>
                       {admin.firstName.trim()} {admin.lastName.trim()}
@@ -469,7 +502,7 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
                   loading={verifying}
                   disabled={step === 'code' && code.trim().length < 4}
                 >
-                  {t('wizard.next', 'Continue')}
+                  {step === 'structure' && structureEmpty ? t('wizard.skip', 'Skip for now') : t('wizard.next', 'Continue')}
                 </Button>
               )}
             </CardFooter>
