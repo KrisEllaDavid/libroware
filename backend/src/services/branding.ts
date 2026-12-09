@@ -9,43 +9,33 @@
  * SVG cannot carry script to the browser.
  */
 
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { Institution } from "@prisma/client";
 import sharp from "sharp";
 import { config } from "../config.js";
-import { userError } from "../graphql/context.js";
+import { MAX_PIXELS, readImage, replaceFile } from "./images.js";
 
 export const BRANDING_DIR = path.join(config.storageRoot, "branding");
 export const BRANDING_URL = "/files/branding";
 
 const LOGO_FILE = "logo.png";
-const MAX_BYTES = 5 * 1024 * 1024;
-const FORMATS = new Set(["png", "jpeg", "webp", "gif", "svg"]);
-
-/** The bytes of a data URL (or of bare base64). */
-function decode(data: string): Buffer {
-  const match = /^data:[^;,]+;base64,(.*)$/s.exec(data.trim());
-  const bytes = Buffer.from(match?.[1] ?? data, "base64");
-  if (bytes.length === 0) throw userError("The logo file is empty");
-  if (bytes.length > MAX_BYTES) throw userError("The logo must be 5 MB or smaller");
-  return bytes;
-}
 
 /** Stores an uploaded image as the logo, replacing any before. */
 export async function saveLogo(data: string): Promise<void> {
-  const bytes = decode(data);
-
-  let format: string | undefined;
-  try {
-    format = (await sharp(bytes, { limitInputPixels: 50_000_000 }).metadata()).format;
-  } catch {
-    throw userError("That file is not an image");
-  }
-  if (!format || !FORMATS.has(format)) throw userError("Use a PNG, JPEG, WebP or SVG image for the logo");
+  const { bytes, format } = await readImage(
+    data,
+    "logo",
+    ["png", "jpeg", "webp", "gif", "svg"],
+    "Use a PNG, JPEG, WebP or SVG image for the logo",
+  );
 
   // SVGs are drawn large enough to stay sharp at 512 px; uniform margins are trimmed.
-  let logo = await sharp(bytes, { density: format === "svg" ? 300 : undefined, animated: false })
+  let logo = await sharp(bytes, {
+    density: format === "svg" ? 300 : undefined,
+    animated: false,
+    limitInputPixels: MAX_PIXELS,
+  })
     .rotate()
     .png()
     .toBuffer();
@@ -59,11 +49,8 @@ export async function saveLogo(data: string): Promise<void> {
     .png()
     .toBuffer();
 
-  // Written beside the old one, then swapped in, so a failure never leaves half a file.
   await mkdir(BRANDING_DIR, { recursive: true });
-  const target = path.join(BRANDING_DIR, LOGO_FILE);
-  await writeFile(`${target}.new`, logo);
-  await rename(`${target}.new`, target);
+  await replaceFile(path.join(BRANDING_DIR, LOGO_FILE), logo);
 }
 
 export async function deleteLogo(): Promise<void> {

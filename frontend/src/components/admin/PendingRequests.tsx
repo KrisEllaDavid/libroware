@@ -8,6 +8,7 @@ import { useToast } from "../../context/ToastContext";
 import { useInstitution } from "../../context/InstitutionContext";
 import { fmtDate, isPast, daysPast } from "../../utils/date";
 import {
+  Avatar,
   BookCover,
   Button,
   Card,
@@ -276,7 +277,7 @@ const PendingRequests: React.FC = () => {
   const [extendDays, setExtendDays] = useState<number>(EXTEND_GRACE_DAYS[0]);
   const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState(false);
   const [memberSearch, setMemberSearch] = useState("");
-  const [selectedMember, setSelectedMember] = useState<{ id: string; firstName: string; lastName: string; email: string; overdueBorrowCount: number; outstandingFines: number } | null>(null);
+  const [selectedMember, setSelectedMember] = useState<{ id: string; firstName: string; lastName: string; email: string; matricule?: string | null; profilePicture?: string | null; overdueBorrowCount: number; outstandingFines: number } | null>(null);
   const [bookSearch, setBookSearch] = useState("");
   const [selectedBook, setSelectedBook] = useState<{ id: string; title: string; available: number } | null>(null);
   const [checkoutDays, setCheckoutDays] = useState<number>(14);
@@ -677,12 +678,21 @@ const PendingRequests: React.FC = () => {
             </p>
             {selectedMember ? (
               <div className="flex flex-col gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3.5 py-3 dark:border-gray-700 dark:bg-gray-800/60 sm:flex-row sm:items-center sm:justify-between">
+                {/* The photo lets the desk check it is the right person. */}
+                <div className="flex min-w-0 items-center gap-3">
+                <Avatar
+                  src={selectedMember.profilePicture}
+                  firstName={selectedMember.firstName}
+                  lastName={selectedMember.lastName}
+                  size="lg"
+                  className="shrink-0"
+                />
                 <div className="min-w-0">
                   <p className="break-words text-sm font-medium text-gray-900 dark:text-white">
                     {selectedMember.firstName} {selectedMember.lastName}
                   </p>
                   <p className="break-all text-xs text-gray-500 dark:text-gray-400">
-                    {selectedMember.email}
+                    {[selectedMember.matricule, selectedMember.email].filter(Boolean).join(" · ")}
                   </p>
                   {(selectedMember.overdueBorrowCount > 0 || owed > 0) && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -699,6 +709,7 @@ const PendingRequests: React.FC = () => {
                     </div>
                   )}
                 </div>
+                </div>
                 <Button size="sm" onClick={() => setSelectedMember(null)} className="shrink-0 self-start sm:self-auto">
                   Change
                 </Button>
@@ -709,7 +720,7 @@ const PendingRequests: React.FC = () => {
                   value={memberSearch}
                   onChange={(e) => setMemberSearch(e.target.value)}
                   onClear={() => setMemberSearch("")}
-                  placeholder="Search by name or email"
+                  placeholder="Search by name, matricule or email"
                 />
                 {memberResults?.users?.length > 0 && (
                   <ul className="mt-2 max-h-44 divide-y divide-gray-100 overflow-y-auto overscroll-contain rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
@@ -718,13 +729,16 @@ const PendingRequests: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setSelectedMember(u)}
-                          className="w-full px-3.5 py-2.5 text-left transition-colors hover:bg-gray-50 dark:hover:bg-gray-800"
+                          className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-gray-50 dark:hover:bg-gray-800"
                         >
-                          <span className="block text-sm text-gray-900 dark:text-white">
-                            {u.firstName} {u.lastName}
-                          </span>
-                          <span className="block text-xs text-gray-500 dark:text-gray-400">
-                            {u.email}
+                          <Avatar src={u.profilePicture} firstName={u.firstName} lastName={u.lastName} size="sm" className="shrink-0" />
+                          <span className="min-w-0">
+                            <span className="block truncate text-sm text-gray-900 dark:text-white">
+                              {u.firstName} {u.lastName}
+                            </span>
+                            <span className="block truncate text-xs text-gray-500 dark:text-gray-400">
+                              {[u.matricule, u.email].filter(Boolean).join(" · ")}
+                            </span>
                           </span>
                         </button>
                       </li>

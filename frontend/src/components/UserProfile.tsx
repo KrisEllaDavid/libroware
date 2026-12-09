@@ -8,6 +8,14 @@ import { User } from "../types";
 import { fmtShort } from "../utils/date";
 import ProfileEditor from "./ProfileEditor";
 import {
+  CATEGORY_FIELDS,
+  type CategoryField,
+  categoryLabel,
+  countryName,
+  fieldLabel,
+  genderLabel,
+} from "./members/memberFields";
+import {
   Avatar,
   Button,
   Card,
@@ -80,7 +88,8 @@ const UserProfile: React.FC = () => {
     );
   }
 
-  // Fetch user data - always fetch, but we'll use currentUser data when possible
+  // Always fetched: the signed-in user's cached copy has no library record.
+  // Their own page still shows at once from that copy while it loads.
   const {
     data: userData,
     loading: userLoading,
@@ -89,10 +98,10 @@ const UserProfile: React.FC = () => {
   } = useQuery(GET_USER, {
     variables: { id: userId },
     fetchPolicy: "cache-and-network",
-    skip: Boolean(!userId || (currentUser && currentUser.id === userId)),
+    skip: !userId,
   });
 
-  if (userLoading) {
+  if (userLoading && !userData && currentUser?.id !== userId) {
     return (
       <div className="app-shell page">
         <Card>
@@ -260,6 +269,8 @@ const UserProfile: React.FC = () => {
         </CardBody>
       </Card>
 
+      {userData?.user && <RecordCard member={userData.user} isSelf={isSelf} />}
+
       {role === "ADMIN" && (
         <Card className="border-l-4 border-l-blue-500">
           <CardBody className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -280,6 +291,66 @@ const UserProfile: React.FC = () => {
         </Card>
       )}
     </div>
+  );
+};
+
+const FIELD_ICONS: Record<CategoryField, IconName> = {
+  matricule: "tag",
+  level: "bookmark",
+  fieldOfStudy: "book",
+  department: "grid",
+  position: "user",
+  organisation: "grid",
+  idNumber: "lock",
+};
+
+/**
+ * The record the library keeps: shown to the person and to staff (the API
+ * gives other members nothing). Staff change it from Admin → Users.
+ */
+const RecordCard: React.FC<{ member: User; isSelf: boolean }> = ({ member, isSelf }) => {
+  const { t, i18n } = useTranslation();
+  const category = member.category ?? "STUDENT";
+  const fields = CATEGORY_FIELDS[category];
+  // Other members' records come back empty: nothing to show.
+  const hasAny = [...fields, "gender", "nationality", "phone"].some((f) => member[f as keyof User]);
+  if (!isSelf && !hasAny) return null;
+  const none = <span className="text-gray-400 dark:text-gray-500">{t("members.notRecorded", "Not recorded")}</span>;
+
+  return (
+    <Card>
+      <CardHeader
+        title={t("profile.recordTitle", "Library record")}
+        description={
+          isSelf
+            ? t("profile.recordHintSelf", "Kept by the library. Ask at the desk to correct anything here.")
+            : t("profile.recordHint", "Kept by the library staff.")
+        }
+        actions={<Tag tone="brand">{categoryLabel(t, category)}</Tag>}
+      />
+      <CardBody>
+        <dl className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
+          <div className="divide-y divide-gray-100 dark:divide-gray-800">
+            {fields.map((field) => (
+              <Detail key={field} icon={FIELD_ICONS[field]} label={fieldLabel(t, field, category)}>
+                {member[field] || none}
+              </Detail>
+            ))}
+          </div>
+          <div className="divide-y divide-gray-100 dark:divide-gray-800">
+            <Detail icon="user" label={t("members.gender", "Gender")}>
+              {member.gender ? genderLabel(t, member.gender) : none}
+            </Detail>
+            <Detail icon="globe" label={t("members.nationality", "Nationality")}>
+              {countryName(member.nationality, i18n.language) || none}
+            </Detail>
+            <Detail icon="phone" label={t("members.phone", "Phone")}>
+              {member.phone || none}
+            </Detail>
+          </div>
+        </dl>
+      </CardBody>
+    </Card>
   );
 };
 

@@ -36,6 +36,8 @@ interface ModalProps {
    * (e.g. to let the user keep working in it).
    */
   keepOpenOnConfirm?: boolean;
+  /** Only the confirm button, for a dialog whose one action is to close it or move on. */
+  hideCancel?: boolean;
 }
 
 /** Icon + accent per modal type. Replaces the emoji that used to sit in the title. */
@@ -96,6 +98,7 @@ const Modal: React.FC<ModalProps> = ({
   entityName = "",
   confirmDisabled = false,
   keepOpenOnConfirm = false,
+  hideCancel = false,
 }) => {
   const modalRef = useRef<HTMLDivElement>(null);
   const modalId = useId();
@@ -322,9 +325,11 @@ const Modal: React.FC<ModalProps> = ({
             desktop keeps the conventional Cancel-then-Confirm reading order.
           */}
           <footer className="safe-bottom flex flex-col-reverse gap-2.5 border-t border-gray-200 bg-gray-50 px-5 py-4 dark:border-gray-800 dark:bg-gray-900/60 sm:flex-row sm:justify-end sm:px-6">
-            <Button variant="secondary" onClick={handleCancel} className="sm:w-auto">
-              {cancelText}
-            </Button>
+            {!hideCancel && (
+              <Button variant="secondary" onClick={handleCancel} className="sm:w-auto">
+                {cancelText}
+              </Button>
+            )}
 
             {(type === "confirm" ||
               type === "form" ||

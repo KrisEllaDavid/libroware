@@ -18,6 +18,7 @@
 
 import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
+import sharp from "sharp";
 
 const API_URL = process.env.API_URL ?? "http://localhost:4000/graphql";
 const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
@@ -90,7 +91,16 @@ async function main() {
   const makeMember = async (n) => {
     const r = await gql(
       `mutation C($i: UserCreateInput!) { createUser(input: $i) { id } }`,
-      { i: { email: `smoke-${n}-${stamp}@check.local`, password: memberPw, firstName: "Smoke", lastName: `M${n}`, requiresPasswordChange: false } },
+      {
+        i: {
+          email: `smoke-${n}-${stamp}@check.local`,
+          password: memberPw,
+          firstName: "Smoke",
+          lastName: `M${n}`,
+          matricule: `SMK${n}-${stamp}`,
+          requiresPasswordChange: false,
+        },
+      },
       admin.token,
     );
     if (!r.data) throw new Error(`createUser failed: ${message(r)}`);
@@ -101,6 +111,84 @@ async function main() {
   const m2 = await makeMember(2);
   const s1 = await login(m1.email, memberPw);
   const s2 = await login(m2.email, memberPw);
+
+  // ── Member records: kept by staff, private from other members ────────────
+  const createUser = (input, token = admin.token) =>
+    gql(`mutation C($i: UserCreateInput!) { createUser(input: $i) { id matricule category } }`, { i: input }, token);
+  const updateUser = (id, input, token = admin.token) =>
+    gql(
+      `mutation U($id: ID!, $i: UserUpdateInput!) { updateUser(id: $id, input: $i) {
+         id category matricule level fieldOfStudy phone nationality gender organisation idNumber profilePicture } }`,
+      { id, i: input },
+      token,
+    );
+  const libEmail = `smoke-lib-${stamp}@check.local`;
+  const libRes = await createUser({
+    email: libEmail, password: memberPw, firstName: "Smoke", lastName: "Librarian",
+    role: "LIBRARIAN", category: "STAFF", requiresPasswordChange: false,
+  });
+  if (!libRes.data) throw new Error(`creating a librarian failed: ${message(libRes)}`);
+  created.users.push(libRes.data.createUser.id);
+  const lib = await login(libEmail, memberPw);
+
+  const noMatricule = await createUser({ email: `smoke-x-${stamp}@check.local`, password: memberPw, firstName: "No", lastName: "Matricule" });
+  if (noMatricule.data) created.users.push(noMatricule.data.createUser.id);
+  check("a student cannot be created without a matricule", code(noMatricule) === "BAD_USER_INPUT", JSON.stringify(noMatricule));
+  const dupe = await createUser({ email: `smoke-d-${stamp}@check.local`, password: memberPw, firstName: "Dup", lastName: "Licate", matricule: ` smk1-${stamp} ` });
+  if (dupe.data) created.users.push(dupe.data.createUser.id);
+  check("matricules are unique, whatever the case and spacing", code(dupe) === "BAD_USER_INPUT", JSON.stringify(dupe));
+
+  const libStaff = await createUser({ email: `smoke-l2-${stamp}@check.local`, password: memberPw, firstName: "Not", lastName: "Allowed", role: "LIBRARIAN" }, lib.token);
+  if (libStaff.data) created.users.push(libStaff.data.createUser.id);
+  check("a librarian cannot create staff accounts", code(libStaff) === "FORBIDDEN", JSON.stringify(libStaff));
+  const libEdit = await updateUser(m1.id, { level: " L2 ", fieldOfStudy: "Informatique", phone: "+237 699  00 11 22", nationality: "cm", gender: "FEMALE" }, lib.token);
+  const rec = libEdit.data?.updateUser;
+  check(
+    "a librarian can edit a member's record",
+    rec?.level === "L2" && rec.fieldOfStudy === "Informatique" && rec.phone === "+237 699 00 11 22" && rec.nationality === "CM",
+    JSON.stringify(libEdit),
+  );
+  const libOnAdmin = await updateUser(admin.user.id, { phone: "+237 600 00 00 00" }, lib.token);
+  check("a librarian cannot edit another staff account", code(libOnAdmin) === "FORBIDDEN", JSON.stringify(libOnAdmin));
+
+  const ownPhone = await updateUser(m1.id, { phone: "699 11 22 33" }, s1.token);
+  check("a member can change their own phone", ownPhone.data?.updateUser.phone === "699 11 22 33", JSON.stringify(ownPhone));
+  const ownMatricule = await updateUser(m1.id, { matricule: "FAKE-1" }, s1.token);
+  check("...but not their own matricule", code(ownMatricule) === "FORBIDDEN", JSON.stringify(ownMatricule));
+  const peek = await gql(`query P($id: ID!) { user(id: $id) { firstName matricule phone level } }`, { id: m1.id }, s2.token);
+  const seen = peek.data?.user;
+  check("other members cannot see someone's record", seen?.firstName === "Smoke" && seen.matricule === null && seen.phone === null && seen.level === null, JSON.stringify(peek));
+
+  const byMatricule = await gql(`query S($s: String) { users(search: $s, take: 5) { id } }`, { s: `smk1-${stamp}` }, lib.token);
+  check("staff find a member by matricule", byMatricule.data?.users.some((u) => u.id === m1.id), JSON.stringify(byMatricule));
+  const byName = await gql(`query S($s: String) { users(search: $s, take: 5) { id } }`, { s: "M2 smoke" }, lib.token);
+  check("...and by first and last name together", byName.data?.users.some((u) => u.id === m2.id), JSON.stringify(byName));
+
+  const photo = await sharp({ create: { width: 120, height: 80, channels: 3, background: "#c0392b" } }).png().toBuffer();
+  const up = await gql(
+    `mutation P($id: ID!, $d: String!) { uploadProfilePicture(userId: $id, imageData: $d) { url } }`,
+    { id: m1.id, d: `data:image/png;base64,${photo.toString("base64")}` },
+    lib.token,
+  );
+  const photoUrl = up.data?.uploadProfilePicture.url;
+  const served = photoUrl ? await fetch(API_URL.replace(/\/graphql$/, "") + photoUrl) : null;
+  const jpeg = served?.ok ? await sharp(Buffer.from(await served.arrayBuffer())).metadata() : null;
+  check(
+    "a photo is stored on this server, cropped square",
+    photoUrl?.startsWith("/files/avatars/") && jpeg?.format === "jpeg" && jpeg.width === 400 && jpeg.height === 400,
+    JSON.stringify({ up, status: served?.status, jpeg: jpeg && { f: jpeg.format, w: jpeg.width, h: jpeg.height } }),
+  );
+  const noPhoto = await updateUser(m1.id, { profilePicture: null }, lib.token);
+  const photoGone = photoUrl ? (await fetch(API_URL.replace(/\/graphql$/, "") + photoUrl)).status : 0;
+  check("removing the photo deletes it", noPhoto.data?.updateUser.profilePicture === null && photoGone === 404, JSON.stringify({ noPhoto, photoGone }));
+
+  const visitor = await updateUser(m2.id, { category: "VISITOR", organisation: "Lycée de Test", idNumber: "CNI 123", level: "L1" });
+  const v = visitor.data?.updateUser;
+  check(
+    "a record keeps only the fields of its category",
+    v?.category === "VISITOR" && v.organisation === "Lycée de Test" && v.matricule === null && v.level === null,
+    JSON.stringify(visitor),
+  );
 
   const bookRes = await gql(
     `mutation B($i: BookCreateInput!) { createBook(input: $i) { id available } }`,

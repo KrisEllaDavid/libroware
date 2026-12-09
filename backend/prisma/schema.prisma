@@ -19,6 +19,28 @@ model User {
   deletedAt              DateTime?
   profilePicture         String?
   requiresPasswordChange Boolean?       @default(true)
+
+  // The person's record, kept by the library. Which fields apply depends on
+  // the category; the others are left empty.
+  category               MemberCategory @default(STUDENT)
+  /// Student or staff ID, upper-case. Unique when set.
+  matricule              String?        @unique
+  gender                 Gender?
+  /// ISO 3166-1 alpha-2 code, e.g. CM.
+  nationality            String?
+  phone                  String?
+  /// Students: class or level, e.g. "L2" or "Terminale C".
+  level                  String?
+  /// Students: field of study.
+  fieldOfStudy           String?
+  /// Teachers and staff.
+  department             String?
+  position               String?
+  /// Visitors: the school, company or organisation they come from.
+  organisation           String?
+  /// Visitors: the number on the identity document they showed.
+  idNumber               String?
+
   borrowedBooks          Borrow[]
   reviews                Review[]       @relation("UserReviews")
   fines                  Fine[]
@@ -26,6 +48,7 @@ model User {
   notifications          Notification[]
 
   @@index([role])
+  @@index([category])
   @@index([deletedAt])
 }
 
@@ -145,6 +168,19 @@ enum Role {
   USER
   LIBRARIAN
   ADMIN
+}
+
+/// Who someone is to the institution. Their role decides what they can do.
+enum MemberCategory {
+  STUDENT
+  TEACHER
+  STAFF
+  VISITOR
+}
+
+enum Gender {
+  FEMALE
+  MALE
 }
 
 enum BorrowStatus {

@@ -26,7 +26,31 @@ export interface Book {
 
 export type Role = 'USER' | 'LIBRARIAN' | 'ADMIN';
 
-export interface User {
+/** Who someone is to the institution; their role decides what they can do. */
+export type MemberCategory = 'STUDENT' | 'TEACHER' | 'STAFF' | 'VISITOR';
+export type Gender = 'FEMALE' | 'MALE';
+
+/**
+ * The record the library keeps about a person. Shown to them and to staff;
+ * for anyone else the API returns null.
+ */
+export interface MemberRecord {
+  category: MemberCategory;
+  matricule?: string | null;
+  gender?: Gender | null;
+  /** ISO 3166-1 alpha-2, e.g. CM. */
+  nationality?: string | null;
+  phone?: string | null;
+  /** Students: class or level. */
+  level?: string | null;
+  fieldOfStudy?: string | null;
+  department?: string | null;
+  position?: string | null;
+  organisation?: string | null;
+  idNumber?: string | null;
+}
+
+export interface User extends Partial<MemberRecord> {
   id: string;
   email: string;
   firstName: string;

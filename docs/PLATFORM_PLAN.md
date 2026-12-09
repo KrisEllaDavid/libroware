@@ -170,7 +170,17 @@ Progress:
       as uploaded) in the wizard and in **Settings**; the institution's logo and name beside
       Libroware's in the header and on the sign-in page; `/manifest.webmanifest` served by the
       API (Libroware's name and icons, the institution's theme colour and language).
-- [ ] Patron categories and loan rules.
+- [x] Member records (2026-12-09). Each person has a **category** (student, teacher, staff,
+      visitor; their role still decides what they can do) and a record: photo, names, gender,
+      nationality, email, phone; for students the matricule (required, unique, upper-case), class
+      and field of study; for teachers and staff a matricule, department and position; for
+      visitors their organisation and ID document number. Fields outside the category stay
+      empty. Librarians keep members' records and admins everyone's; a member may change their
+      own phone, not their record, and other members never see it. **Admin → Users** lists,
+      filters by category and searches by name, matricule or phone; each record opens read-only
+      with an Edit button. Photos are kept on the server (`/files/avatars`, cropped square,
+      re-encoded), so they work without Cloudinary; the checkout shows them to the desk.
+- [ ] Loan rules per category (loan period, maximum loans, renewals).
 
 ## 6. Phase 3 & 4: Storage, e-books and imports
 

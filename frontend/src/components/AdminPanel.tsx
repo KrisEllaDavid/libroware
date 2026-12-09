@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useAuth } from "../context/AuthContext";
-import UserManagement from "./admin/UserManagement";
+import MembersPage from "./members/MembersPage";
 import BookManagement from "./admin/BookManagement";
 import AuthorManagement from "./admin/AuthorManagement";
 import CategoryManagement from "./admin/CategoryManagement";
@@ -123,7 +123,7 @@ const AdminPanel: React.FC = () => {
   const renderTabContent = () => {
     switch (activeTab) {
       case "home":       return <AnalyticsDashboard />;
-      case "users":      return <UserManagement />;
+      case "users":      return <MembersPage />;
       case "books":      return <BookManagement />;
       case "authors":    return <AuthorManagement />;
       case "categories": return <CategoryManagement />;

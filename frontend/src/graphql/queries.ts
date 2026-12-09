@@ -122,10 +122,19 @@ export const GET_BOOK_RESERVATIONS = gql`
 `;
 
 // User Queries
+
+/** The record the library keeps about a person (see MemberRecord). */
+export const MEMBER_RECORD_FIELDS = gql`
+  fragment MemberRecordFields on User {
+    category matricule gender nationality phone
+    level fieldOfStudy department position organisation idNumber
+  }
+`;
+
 export const GET_USERS = gql`
-  query GetUsers($skip: Int, $take: Int) {
-    usersCount
-    users(skip: $skip, take: $take) {
+  query GetUsers($skip: Int, $take: Int, $search: String, $category: MemberCategory) {
+    usersCount(search: $search, category: $category)
+    users(skip: $skip, take: $take, search: $search, category: $category) {
       id
       email
       firstName
@@ -137,7 +146,16 @@ export const GET_USERS = gql`
       activeBorrowCount
       overdueBorrowCount
       outstandingFines
+      ...MemberRecordFields
     }
+  }
+  ${MEMBER_RECORD_FIELDS}
+`;
+
+/** Values already used for a record field, offered while typing. */
+export const GET_MEMBER_FIELD_VALUES = gql`
+  query GetMemberFieldValues($field: MemberTextField!) {
+    memberFieldValues(field: $field)
   }
 `;
 
@@ -149,6 +167,8 @@ export const SEARCH_MEMBERS = gql`
       firstName
       lastName
       email
+      matricule
+      profilePicture
       overdueBorrowCount
       outstandingFines
     }
@@ -166,6 +186,7 @@ export const GET_USER = gql`
       profilePicture
       requiresPasswordChange
       createdAt
+      ...MemberRecordFields
       borrowedBooks {
         id
         book {
@@ -177,6 +198,7 @@ export const GET_USER = gql`
       }
     }
   }
+  ${MEMBER_RECORD_FIELDS}
 `;
 
 // Book Queries

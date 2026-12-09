@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import type { Prisma, Role, User } from "@prisma/client";
+import { type MemberCategory, Prisma, type Role, type User } from "@prisma/client";
 import { clearAuthCookie, setAuthCookie, signSessionToken } from "../../auth.js";
 import {
   loginPerAccount,
@@ -7,11 +7,19 @@ import {
   signupPerAddress,
   tooManyAttempts,
 } from "../../services/attempts.js";
+import { deleteAvatar, isStoredAvatar } from "../../services/avatars.js";
 import { getInstitution } from "../../services/institution.js";
+import {
+  type MemberRecordInput,
+  STAFF_ONLY_FIELDS,
+  checkMatriculeFree,
+  memberRecord,
+} from "../../services/memberRecord.js";
 import {
   type Ctx,
   type Page,
   forbidden,
+  isStaff,
   page,
   requireAdmin,
   requireStaff,
@@ -22,7 +30,7 @@ import {
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
 
-interface UserCreateInput {
+interface UserCreateInput extends MemberRecordInput {
   email: string;
   password: string;
   firstName: string;
@@ -32,7 +40,7 @@ interface UserCreateInput {
   requiresPasswordChange?: boolean | null;
 }
 
-interface UserUpdateInput {
+interface UserUpdateInput extends MemberRecordInput {
   email?: string | null;
   password?: string | null;
   currentPassword?: string | null;
@@ -49,18 +57,79 @@ export function checkPassword(password: string | null | undefined): asserts pass
   }
 }
 
-function userSearch(search: string | null | undefined): Prisma.UserWhereInput {
+interface UserFilter {
+  search?: string | null;
+  category?: MemberCategory | null;
+}
+
+function userSearch({ search, category }: UserFilter): Prisma.UserWhereInput {
+  const term = search?.trim();
+  // "Ada Lovelace" matches first and last name together, in either order.
+  const words = term ? term.split(/\s+/).slice(0, 4) : [];
   return {
     deletedAt: null,
-    ...(search && {
-      OR: [
-        { firstName: { contains: search, mode: "insensitive" } },
-        { lastName: { contains: search, mode: "insensitive" } },
-        { email: { contains: search, mode: "insensitive" } },
-      ],
+    ...(category && { category }),
+    ...(term && {
+      AND: words.map((word) => ({
+        OR: [
+          { firstName: { contains: word, mode: "insensitive" as const } },
+          { lastName: { contains: word, mode: "insensitive" as const } },
+          { email: { contains: word, mode: "insensitive" as const } },
+          { matricule: { contains: word.replace(/\s+/g, ""), mode: "insensitive" as const } },
+          { phone: { contains: word } },
+        ],
+      })),
     }),
   };
 }
+
+/**
+ * Whether the viewer keeps this person's record: admins keep everyone's,
+ * librarians keep members' (not other staff accounts') and their own.
+ */
+export function canManage(viewer: { userId: string; role: Role | null }, target: { id: string; role: Role }): boolean {
+  if (viewer.role === "ADMIN") return true;
+  if (viewer.role === "LIBRARIAN") return target.role === "USER" || target.id === viewer.userId;
+  return false;
+}
+
+/** A unique-constraint failure on the matricule, from two saves racing. */
+function matriculeTaken(err: unknown): never {
+  if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+    throw userError("Another person already has this matricule");
+  }
+  throw err;
+}
+
+/** Record fields: shown to the person themselves and to library staff, never to other members. */
+const PRIVATE_FIELDS = [
+  "matricule",
+  "gender",
+  "nationality",
+  "phone",
+  "level",
+  "fieldOfStudy",
+  "department",
+  "position",
+  "organisation",
+  "idNumber",
+] as const;
+
+const privateFieldResolvers = Object.fromEntries(
+  PRIVATE_FIELDS.map((field) => [
+    field,
+    (parent: User, _: unknown, ctx: Ctx) =>
+      ctx.userId === parent.id || isStaff(ctx.role) ? parent[field] : null,
+  ]),
+);
+
+const TEXT_FIELDS = {
+  LEVEL: "level",
+  FIELD_OF_STUDY: "fieldOfStudy",
+  DEPARTMENT: "department",
+  POSITION: "position",
+  ORGANISATION: "organisation",
+} as const;
 
 export function startSession(ctx: Ctx, user: User) {
   const token = signSessionToken(user);
@@ -82,18 +151,33 @@ export const userResolvers = {
       return user;
     },
 
-    users: (_: unknown, args: Page & { search?: string | null }, ctx: Ctx) => {
+    users: (_: unknown, args: Page & UserFilter, ctx: Ctx) => {
       requireStaff(ctx);
       return ctx.prisma.user.findMany({
-        where: userSearch(args.search),
+        where: userSearch(args),
         ...page(args, 10),
         orderBy: { createdAt: "desc" },
       });
     },
 
-    usersCount: (_: unknown, { search }: { search?: string | null }, ctx: Ctx) => {
+    usersCount: (_: unknown, args: UserFilter, ctx: Ctx) => {
       requireStaff(ctx);
-      return ctx.prisma.user.count({ where: userSearch(search) });
+      return ctx.prisma.user.count({ where: userSearch(args) });
+    },
+
+    // Values already used for a field, offered while typing so "L2" is not
+    // also entered as "l2" or "Licence 2".
+    memberFieldValues: async (_: unknown, { field }: { field: keyof typeof TEXT_FIELDS }, ctx: Ctx) => {
+      requireStaff(ctx);
+      const column = TEXT_FIELDS[field];
+      const rows = await ctx.prisma.user.findMany({
+        where: { deletedAt: null, [column]: { not: null } },
+        distinct: [column],
+        select: { [column]: true },
+        orderBy: { [column]: "asc" },
+        take: 300,
+      });
+      return rows.map((row) => (row as unknown as Record<string, string>)[column]);
     },
 
     deletedUsers: (_: unknown, args: Page, ctx: Ctx) => {
@@ -150,34 +234,55 @@ export const userResolvers = {
     },
 
     createUser: async (_: unknown, { input }: { input: UserCreateInput }, ctx: Ctx) => {
-      requireAdmin(ctx, "Only admins can create users directly");
-      if (!EMAIL_REGEX.test(input.email)) throw userError("Invalid email format");
+      const viewer = requireStaff(ctx, "Only library staff can create accounts");
+      const role = input.role ?? "USER";
+      if (role !== "USER" && viewer.role !== "ADMIN") throw forbidden("Only admins can create staff accounts");
+
+      const email = input.email.trim();
+      if (!EMAIL_REGEX.test(email)) throw userError("Invalid email format");
       checkPassword(input.password);
+      const firstName = input.firstName.trim();
+      const lastName = input.lastName.trim();
+      if (!firstName || !lastName) throw userError("Enter the first and last name");
 
-      const existing = await ctx.prisma.user.findUnique({ where: { email: input.email } });
+      const existing = await ctx.prisma.user.findUnique({ where: { email } });
       if (existing) throw userError("User with this email already exists");
+      const record = memberRecord(input, null);
+      await checkMatriculeFree(ctx.prisma, record.matricule, null);
 
-      return ctx.prisma.user.create({
-        data: {
-          email: input.email,
-          password: await bcrypt.hash(input.password, 10),
-          firstName: input.firstName,
-          lastName: input.lastName,
-          role: input.role ?? "USER",
-          profilePicture: input.profilePicture ?? null,
-          requiresPasswordChange: input.requiresPasswordChange ?? true,
-        },
-      });
+      return ctx.prisma.user
+        .create({
+          data: {
+            ...(record as Prisma.UserUncheckedCreateInput),
+            email,
+            password: await bcrypt.hash(input.password, 10),
+            firstName,
+            lastName,
+            role,
+            requiresPasswordChange: input.requiresPasswordChange ?? true,
+          },
+        })
+        .catch(matriculeTaken);
     },
 
     updateUser: async (_: unknown, { id, input }: { id: string; input: UserUpdateInput }, ctx: Ctx) => {
       const viewer = requireUser(ctx);
       const isAdmin = viewer.role === "ADMIN";
       const isSelf = viewer.userId === id;
-      if (!isAdmin && !isSelf) throw forbidden();
 
       const existing = await ctx.prisma.user.findUnique({ where: { id } });
-      if (!existing || existing.deletedAt) throw userError("User not found");
+      if (!existing || existing.deletedAt) {
+        if (!isStaff(viewer.role) && !isSelf) throw forbidden();
+        throw userError("User not found");
+      }
+      const manages = canManage(viewer, existing);
+      if (!manages && !isSelf) throw forbidden();
+
+      // The record is the library's: a member may change their own phone, not
+      // their matricule, class or category.
+      if (!manages && STAFF_ONLY_FIELDS.some((field) => input[field] !== undefined)) {
+        throw forbidden("Only library staff can change these details");
+      }
 
       // Only an admin changes roles, and never their own: that is how the last
       // admin locks everyone out.
@@ -186,17 +291,26 @@ export const userResolvers = {
         if (isSelf) throw userError("You cannot change your own role");
       }
 
-      const data: Prisma.UserUpdateInput = {};
-      if (input.firstName != null) data.firstName = input.firstName;
-      if (input.lastName != null) data.lastName = input.lastName;
-      if (input.profilePicture !== undefined) data.profilePicture = input.profilePicture;
+      const data: Prisma.UserUncheckedUpdateInput = memberRecord(input, existing);
+      if (input.firstName != null) {
+        if (!input.firstName.trim()) throw userError("Enter the first name");
+        data.firstName = input.firstName.trim();
+      }
+      if (input.lastName != null) {
+        if (!input.lastName.trim()) throw userError("Enter the last name");
+        data.lastName = input.lastName.trim();
+      }
+      // Photos are set by uploading one; here they can only be removed.
+      if (input.profilePicture === null) data.profilePicture = null;
       if (isAdmin && input.role != null) data.role = input.role;
+      await checkMatriculeFree(ctx.prisma, data.matricule as string | null | undefined, id);
 
-      if (input.email != null && input.email !== existing.email) {
-        if (!EMAIL_REGEX.test(input.email)) throw userError("Invalid email format");
-        const taken = await ctx.prisma.user.findUnique({ where: { email: input.email } });
+      const email = input.email?.trim();
+      if (email && email !== existing.email) {
+        if (!EMAIL_REGEX.test(email)) throw userError("Invalid email format");
+        const taken = await ctx.prisma.user.findUnique({ where: { email } });
         if (taken) throw userError("Email already in use");
-        data.email = input.email;
+        data.email = email;
       }
 
       if (input.password) {
@@ -216,11 +330,13 @@ export const userResolvers = {
           data.requiresPasswordChange = input.requiresPasswordChange;
         }
         data.password = await bcrypt.hash(input.password, 10);
-      } else if (isAdmin && !isSelf && input.requiresPasswordChange != null) {
+      } else if (manages && !isSelf && input.requiresPasswordChange != null) {
         data.requiresPasswordChange = input.requiresPasswordChange;
       }
 
-      return ctx.prisma.user.update({ where: { id }, data });
+      const updated = await ctx.prisma.user.update({ where: { id }, data }).catch(matriculeTaken);
+      if (data.profilePicture === null && isStoredAvatar(existing.profilePicture)) await deleteAvatar(id);
+      return updated;
     },
 
     deleteUser: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
@@ -251,12 +367,16 @@ export const userResolvers = {
         await tx.reservation.deleteMany({ where: { userId: id } });
         await tx.borrow.deleteMany({ where: { userId: id } });
         await tx.review.deleteMany({ where: { userId: id } });
-        return tx.user.delete({ where: { id } });
+        const deleted = await tx.user.delete({ where: { id } });
+        if (isStoredAvatar(user.profilePicture)) await deleteAvatar(id);
+        return deleted;
       });
     },
   },
 
   User: {
+    ...privateFieldResolvers,
+
     borrowedBooks: (parent: User, _: unknown, ctx: Ctx) =>
       ctx.prisma.borrow.findMany({ where: { userId: parent.id } }),
 

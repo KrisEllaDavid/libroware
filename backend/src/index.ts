@@ -25,6 +25,7 @@ import type { Ctx } from "./graphql/context.js";
 import { resolvers } from "./graphql/resolvers/index.js";
 import { typeDefs } from "./graphql/schema.js";
 import { startScheduler } from "./services/scheduler.js";
+import { AVATAR_DIR, AVATAR_URL } from "./services/avatars.js";
 import { BRANDING_DIR, BRANDING_URL, webManifest } from "./services/branding.js";
 import { getInstitution } from "./services/institution.js";
 
@@ -100,11 +101,10 @@ async function main(): Promise<void> {
     }
   });
 
-  // The logo and app icons. Every link to them carries ?v=, so they can be cached long.
-  app.use(
-    BRANDING_URL,
-    express.static(BRANDING_DIR, { index: false, maxAge: "30d", dotfiles: "deny", fallthrough: false }),
-  );
+  // The logo and profile photos. Every link to them carries ?v=, so they can be cached long.
+  const images = { index: false, maxAge: "30d", dotfiles: "deny", fallthrough: false } as const;
+  app.use(BRANDING_URL, express.static(BRANDING_DIR, images));
+  app.use(AVATAR_URL, express.static(AVATAR_DIR, images));
 
   // Built from the institution's settings, so the installed app has its name and logo.
   app.get("/manifest.webmanifest", async (_req, res, next) => {

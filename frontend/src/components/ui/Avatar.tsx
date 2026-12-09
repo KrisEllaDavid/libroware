@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import cn from "./cn";
+import { assetUrl } from "../../config/api";
 
 /**
  * Person avatar.
@@ -49,6 +50,8 @@ const Avatar: React.FC<AvatarProps> = ({
   ring = false,
 }) => {
   const [failed, setFailed] = useState(false);
+  // A new photo gets its own chance to load.
+  useEffect(() => setFailed(false), [src]);
 
   const full = name || [firstName, lastName].filter(Boolean).join(" ") || "";
   const initials =
@@ -68,7 +71,7 @@ const Avatar: React.FC<AvatarProps> = ({
   if (src && !failed) {
     return (
       <img
-        src={src}
+        src={assetUrl(src)}
         alt={full ? `${full}'s profile picture` : "Profile picture"}
         loading="lazy"
         decoding="async"

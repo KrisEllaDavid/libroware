@@ -15,6 +15,27 @@ type User {
   role: Role!
   profilePicture: String
   requiresPasswordChange: Boolean
+  "Who they are to the institution. Their role decides what they can do."
+  category: MemberCategory!
+  # The record below is shown to the person and to library staff; other members get null.
+  "Student or staff ID."
+  matricule: String
+  gender: Gender
+  "ISO 3166-1 alpha-2 code, e.g. CM."
+  nationality: String
+  phone: String
+  "Students: class or level, e.g. L2 or Terminale C."
+  level: String
+  "Students."
+  fieldOfStudy: String
+  "Teachers and staff."
+  department: String
+  "Teachers and staff: title or job."
+  position: String
+  "Visitors: the school, company or organisation they come from."
+  organisation: String
+  "Visitors: the number on the identity document they showed."
+  idNumber: String
   borrowedBooks: [Borrow!]!
   createdAt: DateTime!
   updatedAt: DateTime!
@@ -28,6 +49,27 @@ enum Role {
   USER
   LIBRARIAN
   ADMIN
+}
+
+enum MemberCategory {
+  STUDENT
+  TEACHER
+  STAFF
+  VISITOR
+}
+
+enum Gender {
+  FEMALE
+  MALE
+}
+
+"Record fields whose earlier values are offered while typing."
+enum MemberTextField {
+  LEVEL
+  FIELD_OF_STUDY
+  DEPARTMENT
+  POSITION
+  ORGANISATION
 }
 
 type Book {
@@ -278,8 +320,21 @@ input UserCreateInput {
   role: Role
   profilePicture: String
   requiresPasswordChange: Boolean
+  category: MemberCategory
+  "Required for students."
+  matricule: String
+  gender: Gender
+  nationality: String
+  phone: String
+  level: String
+  fieldOfStudy: String
+  department: String
+  position: String
+  organisation: String
+  idNumber: String
 }
 
+"Fields left out are kept; null or blank ones are cleared."
 input UserUpdateInput {
   email: String
   password: String
@@ -288,8 +343,22 @@ input UserUpdateInput {
   firstName: String
   lastName: String
   role: Role
+  "Only null, to remove the photo; photos are set with uploadProfilePicture."
   profilePicture: String
   requiresPasswordChange: Boolean
+  "Library staff only."
+  category: MemberCategory
+  matricule: String
+  gender: Gender
+  nationality: String
+  "The person may change their own."
+  phone: String
+  level: String
+  fieldOfStudy: String
+  department: String
+  position: String
+  organisation: String
+  idNumber: String
 }
 
 input BookCreateInput {
@@ -373,8 +442,10 @@ type Query {
   # User queries
   me: User
   user(id: ID!): User
-  users(skip: Int, take: Int, search: String): [User!]!
-  usersCount(search: String): Int!
+  "Search matches names, email, matricule and phone."
+  users(skip: Int, take: Int, search: String, category: MemberCategory): [User!]!
+  memberFieldValues(field: MemberTextField!): [String!]!
+  usersCount(search: String, category: MemberCategory): Int!
 
   # Book queries
   book(id: ID!): Book

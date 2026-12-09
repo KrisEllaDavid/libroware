@@ -1,5 +1,5 @@
 import { gql } from '@apollo/client';
-import { INSTITUTION_FIELDS } from './queries';
+import { INSTITUTION_FIELDS, MEMBER_RECORD_FIELDS } from './queries';
 
 // User Mutations
 export const CREATE_USER = gql`
@@ -12,8 +12,11 @@ export const CREATE_USER = gql`
       role
       profilePicture
       requiresPasswordChange
+      createdAt
+      ...MemberRecordFields
     }
   }
+  ${MEMBER_RECORD_FIELDS}
 `;
 
 export const UPDATE_USER = gql`
@@ -26,8 +29,10 @@ export const UPDATE_USER = gql`
       role
       profilePicture
       requiresPasswordChange
+      ...MemberRecordFields
     }
   }
+  ${MEMBER_RECORD_FIELDS}
 `;
 
 export const DELETE_USER = gql`
