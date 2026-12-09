@@ -59,6 +59,12 @@ export function verifySessionToken(token: string | null | undefined): Viewer | n
   }
 }
 
+/** When a valid token stops being valid, in ms since the epoch. */
+export function sessionExpiry(token: string): number | null {
+  const claim = jwt.decode(token) as { exp?: unknown } | null;
+  return typeof claim?.exp === "number" ? claim.exp * 1000 : null;
+}
+
 export function tokenFromRequest(req: Request): string | null {
   const cookieToken = (req.cookies as Record<string, string> | undefined)?.[COOKIE_NAME];
   if (cookieToken) return cookieToken;

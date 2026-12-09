@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@apollo/client';
 import { useTranslation } from 'react-i18next';
 import { assetUrl } from '../../config/api';
@@ -42,6 +42,28 @@ import {
 
 const same = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b);
 
+/**
+ * An editable copy of saved settings. It follows them when they change (a
+ * save, another admin's save, a live refetch), unless it holds edits that are
+ * not saved yet: those are never overwritten.
+ */
+function useFollowingDraft<T>(
+  saved: T | null,
+  equal: (a: T, b: T) => boolean
+): [T | null, Dispatch<SetStateAction<T | null>>] {
+  const [draft, setDraft] = useState<T | null>(saved);
+  const shown = useRef<T | null>(saved);
+  useEffect(() => {
+    const before = shown.current;
+    shown.current = saved;
+    if (saved === null) return;
+    setDraft((current) => (current === null || before === null || equal(current, before) ? saved : current));
+    // `equal` is a plain comparison; following `saved` is the point.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved]);
+  return [draft, setDraft];
+}
+
 /** Admin → Settings: who the institution is, and how its library runs. */
 const SettingsPage: React.FC = () => {
   const { t } = useTranslation();
@@ -51,16 +73,11 @@ const SettingsPage: React.FC = () => {
   const [saveRules, { loading: savingRules }] = useUpdateLibraryRules();
   const [uploadLogo, { loading: uploadingLogo }] = useUploadLogo();
   const [removeLogo, { loading: removingLogo }] = useRemoveLogo();
-  const [profile, setProfile] = useState<ProfileDraft | null>(null);
-  const [rules, setRules] = useState<RulesDraft | null>(null);
+  const savedProfile = useMemo(() => (institution ? toProfileDraft(institution) : null), [institution]);
+  const savedRules = useMemo(() => (institution ? toRulesDraft(institution) : null), [institution]);
+  const [profile, setProfile] = useFollowingDraft<ProfileDraft>(savedProfile, same);
+  const [rules, setRules] = useFollowingDraft<RulesDraft>(savedRules, same);
   const [showProfileErrors, setShowProfileErrors] = useState(false);
-
-  // Start from the saved settings, and again after each save.
-  useEffect(() => {
-    if (!institution) return;
-    setProfile(toProfileDraft(institution));
-    setRules(toRulesDraft(institution));
-  }, [institution]);
 
   if (!institution || !profile || !rules) {
     return (
@@ -91,10 +108,18 @@ const SettingsPage: React.FC = () => {
       setShowProfileErrors(true);
       return;
     }
-    run(() => saveProfile({ variables: { input: profileInput(profile) } }));
+    run(async () => {
+      const { data } = await saveProfile({ variables: { input: profileInput(profile) } });
+      // As the server stored it (trimmed, normalised): no longer an unsaved edit.
+      if (data) setProfile(toProfileDraft(data.updateInstitutionProfile));
+    });
   };
 
-  const onSaveRules = () => run(() => saveRules({ variables: { input: rulesInput(rules) } }));
+  const onSaveRules = () =>
+    run(async () => {
+      const { data } = await saveRules({ variables: { input: rulesInput(rules) } });
+      if (data) setRules(toRulesDraft(data.updateLibraryRules));
+    });
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -211,17 +236,16 @@ const AcademicStructureCard: React.FC = () => {
     },
   });
   const saved = useMemo(() => toStructureDraft(data?.academicStructure), [data]);
-  const [draft, setDraft] = useState<StructureDraft | null>(null);
-
-  // Start from the saved structure, and again after each save.
-  useEffect(() => {
-    if (data) setDraft(saved);
-  }, [data, saved]);
+  // Member counts change as members are added: the draft follows them, but
+  // never over unsaved edits.
+  const [draft, setDraft] = useFollowingDraft<StructureDraft>(data ? saved : null, sameStructure);
 
   const onSave = async () => {
     if (!draft) return;
     try {
-      await save({ variables: { input: structureInput(draft) } });
+      const { data: result } = await save({ variables: { input: structureInput(draft) } });
+      // New faculties get their ids from the server: start again from what it stored.
+      if (result) setDraft(toStructureDraft(result.saveAcademicStructure));
       addToast(t('structure.saved', 'Academic structure saved'), 'success');
     } catch (e) {
       addToast((e as Error).message, 'error');

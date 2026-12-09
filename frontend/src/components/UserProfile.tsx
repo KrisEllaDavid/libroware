@@ -119,10 +119,11 @@ const UserProfile: React.FC = () => {
     );
   }
 
-  // For self-profile viewing, use the cached currentUser data
+  // Your own page shows at once from the session copy, then from the server's,
+  // which also has the dates the session copy does not keep.
   let user;
   if (currentUser && currentUser.id === userId) {
-    user = currentUser;
+    user = userData?.user ? { ...currentUser, ...userData.user } : currentUser;
   } else {
     // For viewing other profiles, use the data from the GET_USER query
     if (userError) {

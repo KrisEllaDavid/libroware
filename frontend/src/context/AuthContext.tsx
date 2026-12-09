@@ -5,9 +5,21 @@ import React, {
   useEffect,
   ReactNode,
 } from "react";
+import { useQuery } from "@apollo/client";
 import { User, Role } from "../types";
 import { client, AUTH_EXPIRED_EVENT } from "../apollo-client";
 import { LOGOUT } from "../graphql/mutations";
+import { CURRENT_USER } from "../graphql/queries";
+
+/** What the session keeps of the account, and refreshes from the server. */
+const SESSION_FIELDS = [
+  "email",
+  "firstName",
+  "lastName",
+  "role",
+  "profilePicture",
+  "requiresPasswordChange",
+] as const;
 
 // The Electron desktop app identifies itself through its preload API. It
 // falls back to bearer-token auth (stored in localStorage) because the
@@ -98,6 +110,27 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
   }, []);
+
+  // The account as the server has it now. Read through the Apollo cache, so a
+  // new photo or name shows in the nav as soon as any screen saves it, and
+  // refetched by the live updates when staff or another device change it.
+  const { data: current } = useQuery<{ user: User | null }>(CURRENT_USER, {
+    variables: { id: user?.id },
+    skip: !user?.id,
+    fetchPolicy: "cache-and-network",
+  });
+  const latest = current?.user;
+  useEffect(() => {
+    if (!latest) return;
+    setUser((prev) => {
+      if (!prev || prev.id !== latest.id) return prev;
+      if (SESSION_FIELDS.every((key) => prev[key] === latest[key])) return prev;
+      const updated = { ...prev };
+      for (const key of SESSION_FIELDS) (updated as Record<string, unknown>)[key] = latest[key];
+      localStorage.setItem("user", JSON.stringify(updated));
+      return updated;
+    });
+  }, [latest]);
 
   const updateUser = (partial: Partial<User>) => {
     setUser(prev => {

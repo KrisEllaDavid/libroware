@@ -225,6 +225,21 @@ export const GET_LOAN_ALLOWANCE = gql`
   }
 `;
 
+/** The signed-in user's own account, as the nav and the session show it. */
+export const CURRENT_USER = gql`
+  query CurrentUser($id: ID!) {
+    user(id: $id) {
+      id
+      email
+      firstName
+      lastName
+      role
+      profilePicture
+      requiresPasswordChange
+    }
+  }
+`;
+
 export const GET_USER = gql`
   query GetUser($id: ID!) {
     user(id: $id) {
@@ -236,6 +251,7 @@ export const GET_USER = gql`
       profilePicture
       requiresPasswordChange
       createdAt
+      updatedAt
       ...MemberRecordFields
       borrowedBooks {
         id

@@ -16,7 +16,7 @@ import { ApolloServer } from "@apollo/server";
 import { expressMiddleware } from "@as-integrations/express4";
 import cookieParser from "cookie-parser";
 import cors from "cors";
-import express, { type Request } from "express";
+import express, { type Request, type RequestHandler } from "express";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { tokenFromRequest, verifySessionToken } from "./auth.js";
 import { config } from "./config.js";
@@ -29,6 +29,7 @@ import { webManifest } from "./services/branding.js";
 import { getInstitution } from "./services/institution.js";
 import { adoptLegacyFiles } from "./services/storage/adopt.js";
 import { ebookUploads } from "./services/ebooks/upload.js";
+import { ChangeSet, closeStreams, eventsRoute, publish } from "./services/live.js";
 import { startRemoteCopier } from "./services/storage/remote.js";
 import { fileRoute } from "./services/storage/serve.js";
 
@@ -81,6 +82,20 @@ async function checkStorage(): Promise<void> {
   }
 }
 
+/**
+ * Who is acting, for the audit log, and what they change, for the live
+ * updates. GraphQL requests publish their changes once the resolvers are done
+ * (the plugin below), so any transaction has committed and a screen that
+ * refetches at once sees the change. Other routes publish when the response
+ * is done.
+ */
+const requestScope: RequestHandler = (req, res, next) => {
+  const viewer = verifySessionToken(tokenFromRequest(req));
+  const changes = new ChangeSet();
+  res.once("close", () => publish(changes));
+  auditContext.run({ userId: viewer?.userId ?? null, changes }, next);
+};
+
 /** Outcomes a user can cause and act on; anything else gets logged. */
 const EXPECTED_ERRORS = new Set(["BAD_USER_INPUT", "UNAUTHENTICATED", "FORBIDDEN", "TOO_MANY_REQUESTS"]);
 
@@ -123,6 +138,24 @@ async function main(): Promise<void> {
   const server = new ApolloServer<Ctx>({
     typeDefs,
     resolvers,
+    plugins: [
+      {
+        // Live updates (services/live.ts). A query's own writes, bookkeeping
+        // such as marking loans overdue, are not announced. A mutation's are,
+        // as soon as its resolvers are done: even if the caller has hung up.
+        async requestDidStart() {
+          return {
+            async didResolveOperation({ operation }) {
+              if (operation?.operation !== "mutation") auditContext.getStore()?.changes?.mute();
+            },
+            async willSendResponse() {
+              const changes = auditContext.getStore()?.changes;
+              if (changes) publish(changes);
+            },
+          };
+        },
+      },
+    ],
     formatError: (formatted, error) => {
       const code = formatted.extensions?.code;
       // Expected outcomes (bad input, not signed in) are not worth a log line.
@@ -150,18 +183,17 @@ async function main(): Promise<void> {
   });
 
   // E-book files, streamed to disk (the web app calls /api/uploads/...).
-  app.use("/uploads", apiCors, globalLimiter, ebookUploads(db));
+  app.use("/uploads", apiCors, globalLimiter, requestScope, ebookUploads(db));
+
+  // Live updates: one stream per open tab (the web app calls /api/events).
+  app.get("/events", apiCors, globalLimiter, eventsRoute);
 
   app.use(
     "/graphql",
     apiCors,
     express.json({ limit: "50mb" }),
     globalLimiter,
-    // Records the acting user for the audit log on every write in this request.
-    (req, _res, next) => {
-      const viewer = verifySessionToken(tokenFromRequest(req));
-      auditContext.run({ userId: viewer?.userId ?? null }, next);
-    },
+    requestScope,
     expressMiddleware(server, {
       context: async ({ req, res }): Promise<Ctx> => {
         const viewer = verifySessionToken(tokenFromRequest(req));
@@ -185,6 +217,7 @@ async function main(): Promise<void> {
 
   const shutdown = (signal: string) => {
     console.log(`[api] ${signal} received, shutting down`);
+    closeStreams();
     httpServer.close(() => {
       void server.stop().finally(() => disconnectDb().finally(() => process.exit(0)));
     });

@@ -269,6 +269,22 @@ Progress:
       minutes to download), and access is checked again on every request. A watermarked book
       is stamped once per reader (name and matricule across each page, the institution and
       reader in the footer) and the copy cached for 30 days. EPUB is next.
+- [x] Live updates (2026-12-09). A change shows on every open screen allowed to see it,
+      within a moment and without a reload: a new photo in the nav on the member's other
+      devices and in the staff member list, a desk checkout on the borrower's dashboard, a
+      request on the desk's bell. Every write is noted by the Prisma extension in `db.ts`;
+      a request's notes are published on `GET /events` (a text/event-stream, one per
+      visible tab) once its response is done, so any transaction in it has committed. Staff
+      hear of every change, members of the catalogue and settings and of their own records;
+      an event names only the kinds of record that changed, and the screen refetches what it
+      shows through the usual access checks. What a query writes as it reads (marking loans
+      overdue), and writes that changed nothing, are not announced, so screens cannot loop.
+      A hidden tab lets its stream go after 15 s and catches up when shown; others' changes
+      are spread over a second so a busy desk does not have every phone ask at once. The
+      signed-in user now comes from the server through the Apollo cache instead of a copy
+      saved at login, which is why a new profile photo used to stay old in the nav. Settings
+      drafts follow the saved values but never overwrite unsaved edits. nginx passes
+      `/api/events` unbuffered.
 
 ## 7. Phase 5: UI rebuild (shadcn, responsive per role)
 

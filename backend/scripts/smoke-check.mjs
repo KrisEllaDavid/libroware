@@ -69,6 +69,63 @@ async function login(email, password) {
   return r.data.login;
 }
 
+/**
+ * Opens the live-update stream as one session. `next(test)` waits for the
+ * first event, not yet taken, that passes the test (or for none, after `ms`).
+ */
+async function listen(token) {
+  const controller = new AbortController();
+  const res = await fetch(API_URL.replace(/\/graphql$/, "/events"), {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    signal: controller.signal,
+  });
+  const events = [];
+  let wake = () => {};
+  if (res.ok) {
+    (async () => {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let end;
+          while ((end = buffer.indexOf("\n\n")) >= 0) {
+            const block = buffer.slice(0, end);
+            buffer = buffer.slice(end + 2);
+            const event = /^event: (.*)$/m.exec(block)?.[1];
+            const data = /^data: (.*)$/m.exec(block)?.[1];
+            if (event) events.push({ event, ...(data ? JSON.parse(data) : {}) });
+            wake();
+          }
+        }
+      } catch {
+        // Closed by the check.
+      }
+    })();
+  }
+  let taken = 0;
+  const next = async (test, ms = 3000) => {
+    const until = Date.now() + ms;
+    for (;;) {
+      const i = events.findIndex((e, n) => n >= taken && test(e));
+      if (i >= 0) {
+        const seen = events.slice(taken, i + 1);
+        taken = i + 1;
+        return { hit: events[i], seen };
+      }
+      if (Date.now() >= until) return { hit: null, seen: events.slice(taken) };
+      await new Promise((r) => {
+        wake = r;
+        setTimeout(r, 100);
+      });
+    }
+  };
+  return { status: res.status, next, close: () => controller.abort() };
+}
+
 const stamp = Date.now();
 const created = { users: [], books: [], restoreRules: null, removeLogo: null, restoreStructure: null, imageServer: null };
 
@@ -158,6 +215,80 @@ async function main() {
   const m2 = await makeMember(2);
   const s1 = await login(m1.email, memberPw);
   const s2 = await login(m2.email, memberPw);
+
+  // ── Live updates: each change reaches the screens allowed to show it ─────
+  const signedOut = await listen(null);
+  check("the live-update stream needs a session", signedOut.status === 401, String(signedOut.status));
+
+  const desk = await listen(admin.token);
+  const borrower = await listen(s1.token);
+  const others = await listen(s2.token);
+  try {
+    const ready = await Promise.all([desk, borrower, others].map((l) => l.next((e) => e.event === "ready")));
+    check("a signed-in tab gets a live-update stream", ready.every((r) => r.hit), JSON.stringify(ready));
+
+    const has = (model) => (e) => e.event === "change" && e.models.includes(model);
+    await gql(
+      `mutation U($id: ID!, $i: UserUpdateInput!) { updateUser(id: $id, input: $i) { id } }`,
+      { id: m1.id, i: { firstName: "Smoke" } },
+      s1.token,
+    );
+    const ownProfile = await borrower.next(has("User"));
+    const deskProfile = await desk.next(has("User"));
+    check(
+      "a member's own change reaches their other screens, and the desk's",
+      ownProfile.hit?.mine === true && !!deskProfile.hit,
+      JSON.stringify({ ownProfile, deskProfile }),
+    );
+
+    const liveBook = await gql(
+      `mutation B($i: BookCreateInput!) { createBook(input: $i) { id } }`,
+      { i: { title: `Smoke Live ${stamp}`, isbn: `SMOKELIVE${stamp}`, publishedAt: "2020-01-01", pageCount: 10, quantity: 1 } },
+      admin.token,
+    );
+    const liveBookId = liveBook.data?.createBook.id;
+    if (liveBookId) created.books.push(liveBookId);
+    const newBook = await others.next(has("Book"));
+    check(
+      "a new book reaches every member's catalogue, spread out rather than all at once",
+      newBook.hit?.mine === false,
+      JSON.stringify(newBook),
+    );
+
+    // A desk checkout writes in a transaction, through the same extension.
+    const liveLoan = await gql(
+      `mutation L($i: BorrowCreateInput!) { createBorrow(input: $i) { id } }`,
+      { i: { userId: m1.id, bookId: liveBookId, dueDate: new Date(Date.now() + 7 * 86_400_000).toISOString() } },
+      admin.token,
+    );
+    const ownLoan = await borrower.next(has("Borrow"));
+    const otherLoan = await others.next(has("Book"));
+    const private_ = ["User", "Borrow", "Notification"];
+    const leaked = [...newBook.seen, ...otherLoan.seen].filter(
+      (e) => e.event === "change" && e.models.some((m) => private_.includes(m)),
+    );
+    check(
+      "a loan reaches the borrower at once, and other members only as a change to the catalogue",
+      !!liveLoan.data && ownLoan.hit?.mine === true && ownLoan.hit.models.includes("Book") && !!otherLoan.hit && leaked.length === 0,
+      JSON.stringify({ liveLoan, ownLoan, otherLoan, leaked }),
+    );
+
+    // Reading her loans marks a late one overdue: bookkeeping, not announced.
+    // Announcing it would loop (refetch → read → write → announce → refetch).
+    await prisma.borrow.update({ where: { id: liveLoan.data?.createBorrow.id }, data: { dueDate: new Date(Date.now() - 86_400_000) } });
+    const read = await gql(
+      `query B($u: ID!) { userBorrows(userId: $u) { id status } }`,
+      { u: m1.id },
+      s1.token,
+    );
+    const flipped = read.data?.userBorrows.some((b) => b.id === liveLoan.data?.createBorrow.id && b.status === "OVERDUE");
+    const echo = await borrower.next((e) => e.event === "change", 1500);
+    check("what a query writes as it reads is not announced, so screens cannot loop", flipped && !echo.hit, JSON.stringify({ read, echo }));
+
+    await gql(`mutation R($id: ID!) { returnBook(id: $id) { status } }`, { id: liveLoan.data?.createBorrow.id }, admin.token);
+  } finally {
+    for (const l of [desk, borrower, others]) l.close();
+  }
 
   // ── Member records: kept by staff, private from other members ────────────
   const createUser = (input, token = admin.token) =>

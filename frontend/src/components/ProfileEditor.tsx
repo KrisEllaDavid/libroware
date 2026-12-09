@@ -15,7 +15,7 @@ interface ProfileEditorProps {
 
 const ProfileEditor: React.FC<ProfileEditorProps> = ({ onClose, onUpdate }) => {
   const { t } = useTranslation();
-  const { user, login } = useAuth();
+  const { user } = useAuth();
   const { addToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -123,7 +123,10 @@ const ProfileEditor: React.FC<ProfileEditorProps> = ({ onClose, onUpdate }) => {
       });
 
       if (data?.updateUser) {
-        // If we have an image to upload, do that after basic info update
+        // The account as saved. The photo goes up after the details, and its
+        // answer is newer: merged last, so the new photo is the one kept.
+        let saved = data.updateUser;
+
         if (imageFile && previewImage) {
           const { data: uploadData } = await uploadProfilePicture({
             variables: {
@@ -133,20 +136,18 @@ const ProfileEditor: React.FC<ProfileEditorProps> = ({ onClose, onUpdate }) => {
           });
 
           if (uploadData?.uploadProfilePicture?.success) {
-            // Update the local user data with the new profile picture
-            login(localStorage.getItem('token') || '', uploadData.uploadProfilePicture.user);
+            saved = { ...saved, ...uploadData.uploadProfilePicture.user };
             addToast(t('profile.updatedWithPicture'), 'success');
           } else {
             addToast(t('profile.updatedImageUploadFailed', { message: uploadData?.uploadProfilePicture?.message }), 'warning');
           }
         } else {
-          // Just update basic info
-          login(localStorage.getItem('token') || '', data.updateUser);
           addToast(t('profile.updatedSuccessfully'), 'success');
         }
 
-        // Pass updated fields to parent so it can update context without reload
-        onUpdate(data.updateUser);
+        // The nav and every other screen follow from the Apollo cache; this
+        // updates the session copy at once too.
+        onUpdate(saved);
         onClose();
       }
     } catch (error) {

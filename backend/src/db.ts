@@ -1,15 +1,18 @@
 /**
  * The Prisma client, extended to write an AuditLog row for every create,
- * update and delete on the audited models.
+ * update and delete on the audited models, and to note every write for the
+ * live updates (services/live.ts).
  *
- * The acting user comes from `auditContext`, an AsyncLocalStorage that the
- * GraphQL route fills per request, so resolvers never pass it by hand.
+ * The acting user and the request's set of changes come from `auditContext`,
+ * an AsyncLocalStorage that the API routes fill per request, so resolvers
+ * never pass them by hand.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { PrismaClient } from "@prisma/client";
+import { type ChangeSet, noteWrite } from "./services/live.js";
 
-export const auditContext = new AsyncLocalStorage<{ userId: string | null }>();
+export const auditContext = new AsyncLocalStorage<{ userId: string | null; changes?: ChangeSet }>();
 
 const AUDITED_MODELS = new Set([
   "User", "Book", "Borrow", "Author", "Category", "Fine", "Reservation", "Review", "Institution",
@@ -29,6 +32,7 @@ export const db = baseClient.$extends({
     $allModels: {
       async $allOperations({ model, operation, args, query }) {
         const result = await query(args);
+        noteWrite(auditContext.getStore()?.changes, model, operation, args, result);
         const action = AUDITED_OPS[operation];
         if (action && AUDITED_MODELS.has(model)) {
           const recordId =

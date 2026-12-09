@@ -23,6 +23,7 @@ import SetupWizard from "./components/setup/SetupWizard";
 import { GET_SETUP_STATUS } from "./graphql/queries";
 import NotificationsPage from "./components/NotificationsPage";
 import { Spinner } from "./components/ui";
+import { useLiveUpdates } from "./live/liveUpdates";
 
 // pdf.js is most of a megabyte: loaded when someone opens a book, not with the app.
 const ReaderPage = lazy(() => import("./components/reader/ReaderPage"));
@@ -48,6 +49,8 @@ const AppContent: React.FC = () => {
   const { institution } = useInstitution();
   const [showSplash, setShowSplash] = useState(!_splashDone);
   useElectronNav();
+  // Whatever changes on the server shows on screen within a moment.
+  useLiveUpdates(isAuthenticated ? user?.id : null);
 
   // Until the institution is set up, the wizard replaces the app: for anyone
   // on a fresh install (it asks for the setup code), and for administrators
