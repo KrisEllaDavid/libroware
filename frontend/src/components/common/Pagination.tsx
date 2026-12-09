@@ -1,4 +1,5 @@
 import React from "react";
+import { useTranslation } from "react-i18next";
 import { Icon, cn } from "../ui";
 
 interface Props {
@@ -27,6 +28,8 @@ const Pagination: React.FC<Props> = ({
   onPageSize,
   sizes = [10, 25, 50],
 }) => {
+  const { t, i18n } = useTranslation();
+  const num = (n: number) => n.toLocaleString(i18n.language);
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const from = total === 0 ? 0 : page * pageSize + 1;
   const to = Math.min((page + 1) * pageSize, total);
@@ -53,20 +56,20 @@ const Pagination: React.FC<Props> = ({
 
   return (
     <nav
-      aria-label="Pagination"
+      aria-label={t("common.pagination")}
       className="flex flex-col items-center justify-between gap-3 border-t border-gray-200 px-5 py-3.5 dark:border-gray-800 sm:flex-row sm:px-6"
     >
       <div className="flex items-center gap-3 text-[0.8125rem] text-gray-500 dark:text-gray-400">
         <span data-numeric>
           <span className="font-medium text-gray-700 dark:text-gray-200">
-            {from.toLocaleString()}–{to.toLocaleString()}
+            {num(from)}–{num(to)}
           </span>{" "}
-          of {total.toLocaleString()}
+          {t("common.ofTotal", { total: num(total) })}
         </span>
 
         {onPageSize && (
           <select
-            aria-label="Rows per page"
+            aria-label={t("common.rowsPerPage")}
             value={pageSize}
             onChange={(e) => {
               onPageSize(Number(e.target.value));
@@ -76,7 +79,7 @@ const Pagination: React.FC<Props> = ({
           >
             {sizes.map((s) => (
               <option key={s} value={s}>
-                {s} per page
+                {t("common.perPage", { count: s })}
               </option>
             ))}
           </select>
@@ -89,10 +92,10 @@ const Pagination: React.FC<Props> = ({
           onClick={() => onPage(page - 1)}
           disabled={page === 0}
           className={arrow}
-          aria-label="Previous page"
+          aria-label={t("common.previousPage")}
         >
           <Icon name="chevronLeft" size={15} />
-          <span className="hidden sm:inline">Prev</span>
+          <span className="hidden sm:inline">{t("common.prev")}</span>
         </button>
 
         <div className="flex items-center gap-1">
@@ -111,7 +114,7 @@ const Pagination: React.FC<Props> = ({
                 type="button"
                 onClick={() => onPage(n)}
                 aria-current={n === page ? "page" : undefined}
-                aria-label={`Page ${n + 1}`}
+                aria-label={t("common.pageN", { page: n + 1 })}
                 className={cn(
                   "inline-flex h-[34px] min-w-[34px] items-center justify-center rounded-lg border px-1.5 text-[0.8125rem] tabular-nums transition-all duration-200 ease-soft active:scale-95",
                   n === page
@@ -130,9 +133,9 @@ const Pagination: React.FC<Props> = ({
           onClick={() => onPage(page + 1)}
           disabled={page >= pages - 1}
           className={arrow}
-          aria-label="Next page"
+          aria-label={t("common.nextPage")}
         >
-          <span className="hidden sm:inline">Next</span>
+          <span className="hidden sm:inline">{t("common.next")}</span>
           <Icon name="chevronRight" size={15} />
         </button>
       </div>

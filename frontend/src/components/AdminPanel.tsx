@@ -9,11 +9,13 @@ import DeletedRecords from "./admin/DeletedRecords";
 import AuditLogViewer from "./admin/AuditLogViewer";
 import AnalyticsDashboard from "./dashboard/AnalyticsDashboard";
 import PendingRequests from "./admin/PendingRequests";
-import BorrowHistory from "./admin/BorrowHistory";
+import HistoryPage from "./admin/HistoryPage";
 import SettingsPage from "./settings/SettingsPage";
 import { useInstitution } from "../context/InstitutionContext";
-import { useLocation, Navigate } from "react-router-dom";
+import { useLocation, useNavigate, Navigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { useQuery } from "@apollo/client";
+import { PENDING_REQUEST_COUNT } from "../graphql/queries";
 import { ErrorState, TabItem, Tabs } from "./ui";
 
 /** Guards a tab's subtree so one failing query can't blank the whole panel. */
@@ -48,16 +50,26 @@ class TabBoundary extends React.Component<
   }
 }
 
+/**
+ * Staff only. A role can change while the page is open (an admin's edit
+ * reaches the session at once): someone who is no longer staff is sent to
+ * their dashboard.
+ */
 const AdminPanel: React.FC = () => {
   const { isAdmin, isLibrarian } = useAuth();
+  if (!isAdmin() && !isLibrarian()) return <Navigate to="/dashboard" replace />;
+  return <AdminTabs />;
+};
+
+const AdminTabs: React.FC = () => {
+  const { isAdmin } = useAuth();
   const { finesEnabled } = useInstitution();
   const location = useLocation();
   const { t } = useTranslation();
-
-  // If not admin or librarian, redirect to user dashboard
-  if (!isAdmin() && !isLibrarian()) {
-    return <Navigate to="/dashboard" replace />;
-  }
+  const { data: pendingData } = useQuery<{ borrowsCount: number }>(PENDING_REQUEST_COUNT, {
+    fetchPolicy: "cache-and-network",
+  });
+  const pendingCount = pendingData?.borrowsCount ?? 0;
 
   const tabs: TabItem[] = useMemo(() => {
     const base: TabItem[] = [
@@ -66,7 +78,7 @@ const AdminPanel: React.FC = () => {
       { id: "books", label: t("admin.tabs.books"), icon: "books" },
       { id: "authors", label: t("admin.tabs.authors"), icon: "user" },
       { id: "categories", label: t("admin.tabs.categories"), icon: "tag" },
-      { id: "pending", label: t("admin.tabs.pending"), icon: "inbox" },
+      { id: "pending", label: t("admin.tabs.pending"), icon: "inbox", count: pendingCount, tone: "attention" },
       { id: "history", label: t("admin.tabs.history"), icon: "history" },
     ];
     // Institutions that don't charge fines never see them.
@@ -79,46 +91,34 @@ const AdminPanel: React.FC = () => {
       );
     }
     return base;
-  }, [t, isAdmin, finesEnabled]);
+  }, [t, isAdmin, finesEnabled, pendingCount]);
 
-  const getTabFromQueryParams = () => {
-    const params = new URLSearchParams(location.search);
-    return params.get("tab") || null;
+  // The address leads and the tab follows: a link (a notification, the
+  // dashboard's "Review requests"), Back and a reload all land on the tab the
+  // address names. Choosing a tab goes through the router too, so the two
+  // never disagree.
+  const navigate = useNavigate();
+  const tabInUrl = () => {
+    const wanted = new URLSearchParams(location.search).get("tab");
+    return wanted && tabs.some((tab) => tab.id === wanted) ? wanted : "home";
   };
+  const [activeTab, setActiveTab] = useState<string>(tabInUrl);
 
-  const getInitialTab = () => {
-    const queryTab = getTabFromQueryParams();
-    if (queryTab && tabs.some((tab) => tab.id === queryTab)) return queryTab;
-    return "home";
-  };
-
-  const [activeTab, setActiveTab] = useState<string>(getInitialTab());
-
-  // Update URL when tab changes
-  useEffect(() => {
-    const currentQueryTab = getTabFromQueryParams();
-    if (currentQueryTab !== activeTab) {
-      const searchParams = new URLSearchParams(location.search);
-      searchParams.set("tab", activeTab);
-      const newUrl = `${window.location.pathname}?${searchParams.toString()}`;
-      window.history.pushState({ path: newUrl }, "", newUrl);
-    }
-  }, [activeTab, location.search]);
-
-  // Check query params when location changes
-  useEffect(() => {
-    const queryTab = getTabFromQueryParams();
-    if (queryTab && queryTab !== activeTab) {
-      setActiveTab(getInitialTab());
-    }
-  }, [location.search]);
-
-  // Fines can be switched off while their tab is open: leave a tab that no
-  // longer exists.
+  // Also when the tabs themselves change: a link to Fines lands there once the
+  // settings that show the tab have loaded, and leaves it if fines are
+  // switched off while it is open.
   const tabIds = tabs.map((tab) => tab.id).join(",");
   useEffect(() => {
-    if (!tabs.some((tab) => tab.id === activeTab)) setActiveTab("home");
-  }, [tabIds, activeTab]);
+    setActiveTab(tabInUrl());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.search, tabIds]);
+
+  const chooseTab = (id: string) => {
+    if (id === activeTab) return;
+    setActiveTab(id);
+    // Only the tab: other parameters (a list's view) belong to the tab left.
+    navigate({ search: `?tab=${id}` });
+  };
 
   const renderTabContent = () => {
     switch (activeTab) {
@@ -128,7 +128,7 @@ const AdminPanel: React.FC = () => {
       case "authors":    return <AuthorManagement />;
       case "categories": return <CategoryManagement />;
       case "pending":    return <PendingRequests />;
-      case "history":    return <BorrowHistory />;
+      case "history":    return <HistoryPage />;
       case "fines":      return <FinesManagement />;
       case "settings":   return <SettingsPage />;
       case "deleted":    return <DeletedRecords />;
@@ -148,7 +148,7 @@ const AdminPanel: React.FC = () => {
       <Tabs
         items={tabs}
         active={activeTab}
-        onChange={setActiveTab}
+        onChange={chooseTab}
         sticky
         className="mb-6 sm:mb-8"
       />

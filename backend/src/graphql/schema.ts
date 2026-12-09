@@ -121,11 +121,26 @@ type EbookFile {
 
 type ReadingProgress {
   ebookFile: EbookFile!
+  "Who is reading. Library staff see everyone's (reading history); members only their own."
+  user: User!
   "A page number in a PDF."
   position: String!
   "How far through, from 0 to 1."
   fraction: Float!
+  "When this reader first opened the file."
+  startedAt: DateTime!
+  "When they last turned a page."
   updatedAt: DateTime!
+}
+
+"How a list of loans is sorted."
+enum BorrowOrder {
+  "Most recent first (the default)."
+  NEWEST
+  "Oldest first: requests in the order they came in."
+  OLDEST
+  "Earliest due first: the most overdue at the top."
+  DUE
 }
 
 type Bookmark {
@@ -674,6 +689,12 @@ type Query {
   ebookFile(id: ID!): EbookFile
   "The signed-in reader's e-books, most recently read first."
   continueReading(take: Int): [ReadingProgress!]!
+  """
+  Library staff: who has read which e-book, most recent first. \`search\`
+  matches the title and the reader's name, email or matricule.
+  """
+  readingHistory(search: String, skip: Int, take: Int): [ReadingProgress!]!
+  readingHistoryCount(search: String): Int!
 
   # Book queries
   book(id: ID!): Book
@@ -693,8 +714,20 @@ type Query {
 
   # Borrow queries
   borrow(id: ID!): Borrow
-  borrows(skip: Int, take: Int, status: BorrowStatus): [Borrow!]!
-  borrowsCount(status: BorrowStatus): Int!
+  """
+  Library staff. \`statuses\` takes several at once (on loan: BORROWED and
+  OVERDUE); \`search\` matches the book's title and the member's name, email or
+  matricule, every word somewhere.
+  """
+  borrows(
+    skip: Int
+    take: Int
+    status: BorrowStatus
+    statuses: [BorrowStatus!]
+    search: String
+    order: BorrowOrder
+  ): [Borrow!]!
+  borrowsCount(status: BorrowStatus, statuses: [BorrowStatus!], search: String): Int!
   userBorrows(userId: ID!, status: BorrowStatus, skip: Int, take: Int): [Borrow!]!
   overdueBorrows: [Borrow!]!
 

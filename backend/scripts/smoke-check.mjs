@@ -81,6 +81,7 @@ async function listen(token) {
   });
   const events = [];
   let wake = () => {};
+  let ended = !res.ok;
   if (res.ok) {
     (async () => {
       const reader = res.body.getReader();
@@ -104,6 +105,8 @@ async function listen(token) {
       } catch {
         // Closed by the check.
       }
+      ended = true;
+      wake();
     })();
   }
   let taken = 0;
@@ -123,7 +126,13 @@ async function listen(token) {
       });
     }
   };
-  return { status: res.status, next, close: () => controller.abort() };
+  /** Whether the server has closed the stream, waiting up to `ms` for it. */
+  const closes = async (ms = 3000) => {
+    const until = Date.now() + ms;
+    while (!ended && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+    return ended;
+  };
+  return { status: res.status, next, closes, close: () => controller.abort() };
 }
 
 const stamp = Date.now();
@@ -697,6 +706,23 @@ async function main() {
         theirs?.myProgress === null && shelfOfMine?.[0]?.ebookFile.id === entry?.id,
       JSON.stringify({ mine, pastEnd: code(pastEnd), theirs, shelfOfMine }),
     );
+    const reading = (token) =>
+      gql(
+        `query H($s: String) { readingHistory(search: $s) { position fraction startedAt updatedAt user { id } ebookFile { id } }
+           readingHistoryCount(search: $s) }`,
+        { s: m1.email },
+        token,
+      );
+    const deskReading = await reading(lib.token);
+    const readerReading = await reading(s1.token);
+    const row = deskReading.data?.readingHistory[0];
+    check(
+      "staff see who read which e-book, how far and since when; members cannot",
+      deskReading.data?.readingHistory.length === 1 && deskReading.data.readingHistoryCount === 1 &&
+        row.user.id === m1.id && row.ebookFile.id === entry?.id && row.position === "2" &&
+        new Date(row.startedAt) <= new Date(row.updatedAt) && code(readerReading) === "FORBIDDEN",
+      JSON.stringify({ deskReading, readerReading }),
+    );
     const mark = await gql(
       `mutation B($id: ID!) { addBookmark(ebookFileId: $id, position: "3", label: "  Chapter 2  ") { id label position } }`,
       { id: entry?.id },
@@ -758,6 +784,64 @@ async function main() {
     admin.token,
   );
   check("an admin cannot change their own role", !!adminSelf.errors, JSON.stringify(adminSelf));
+
+  // ── A role change or a deletion applies to sessions already open ─────────
+  // The token says who signed in; what they may do is read from the account
+  // on every request, so nobody keeps powers taken away from them.
+  const setRole = (id, role) =>
+    gql(`mutation U($id: ID!, $r: Role!) { updateUser(id: $id, input: { role: $r }) { role } }`, { id, r: role }, admin.token);
+  const staffOnly = () => gql(`{ borrowsCount(status: PENDING_APPROVAL) }`, {}, lib.token);
+  const libStream = await listen(lib.token);
+  /** Lets events in flight arrive, then sets them all aside. */
+  const drain = async (stream, ms = 500) => {
+    await stream.next(() => false, ms);
+    while ((await stream.next(() => true, 0)).hit);
+  };
+  try {
+    await libStream.next((e) => e.event === "ready");
+    const asStaff = await staffOnly();
+    const demotedTo = await setRole(lib.user.id, "USER");
+    const asMember = await staffOnly();
+    check(
+      "a librarian made a member loses staff access at once, with the same session",
+      typeof asStaff.data?.borrowsCount === "number" && demotedTo.data?.updateUser.role === "USER" && code(asMember) === "FORBIDDEN",
+      JSON.stringify({ asStaff, demotedTo, asMember }),
+    );
+    // Their open screen stops hearing about other members' records...
+    await drain(libStream);
+    await updateUser(m2.id, { phone: "699 00 00 01" });
+    const hidden = await libStream.next((e) => e.event === "change", 1500);
+    // ...and hears about them again once the role is given back.
+    await setRole(lib.user.id, "LIBRARIAN");
+    const asStaffAgain = await staffOnly();
+    await drain(libStream);
+    await updateUser(m2.id, { phone: "699 00 00 02" });
+    const shown = await libStream.next((e) => e.event === "change" && e.models.includes("User"), 3000);
+    check(
+      "...their open screens stop receiving staff updates, and a role given back applies at once too",
+      hidden.hit === null && typeof asStaffAgain.data?.borrowsCount === "number" && !!shown.hit,
+      JSON.stringify({ hidden, asStaffAgain, shown }),
+    );
+  } finally {
+    libStream.close();
+  }
+
+  const m3 = await makeMember(3);
+  const s3 = await login(m3.email, memberPw);
+  const goneStream = await listen(s3.token);
+  await goneStream.next((e) => e.event === "ready");
+  const alive = await gql(`{ continueReading { position } }`, {}, s3.token);
+  await gql(`mutation D($id: ID!) { deleteUser(id: $id) { id } }`, { id: m3.id }, admin.token);
+  const gone = await gql(`{ continueReading { position } }`, {}, s3.token);
+  const streamClosed = await goneStream.closes();
+  goneStream.close();
+  const reopened = await listen(s3.token);
+  reopened.close();
+  check(
+    "a deleted account's session stops working at once, its open screens included",
+    Array.isArray(alive.data?.continueReading) && code(gone) === "UNAUTHENTICATED" && streamClosed && reopened.status === 401,
+    JSON.stringify({ alive, gone, streamClosed, reopened: reopened.status }),
+  );
 
   // ── Password change needs the current password ───────────────────────────
   const noCurrent = await gql(
@@ -1057,6 +1141,34 @@ async function main() {
   await setRules({ loanRules: withRules(rule("VISITOR", 7, 0, 0)) });
   const closed = await borrow(m2.id, shelf, 3, admin.token);
   check("a category with no books allowed cannot borrow at all", code(closed) === "BAD_USER_INPUT", JSON.stringify(closed));
+
+  // ── The desk's lists: searched and sorted on the server ──────────────────
+  const loansOf = (vars, token = lib.token) =>
+    gql(
+      `query B($s: String, $st: [BorrowStatus!], $o: BorrowOrder) {
+         borrows(search: $s, statuses: $st, order: $o, take: 50) { id status borrowedAt dueDate user { id } }
+         borrowsCount(search: $s, statuses: $st) }`,
+      vars,
+      token,
+    );
+  // Every word has to match: a first name and an address, across fields.
+  const out = await loansOf({ s: `smoke ${m1.email}`, st: ["BORROWED", "OVERDUE"], o: "DUE" });
+  check(
+    "staff find a member's loans by name and address, latest due date last, overdue ones marked",
+    out.data?.borrows.map((b) => b.id).join() === [loanA?.id, loanC?.id].join() &&
+      out.data.borrows[0].status === "OVERDUE" && out.data.borrowsCount === 2,
+    JSON.stringify(out),
+  );
+  const oldest = await loansOf({ s: m1.email, o: "OLDEST" });
+  const times = oldest.data?.borrows.map((b) => new Date(b.borrowedAt).getTime()) ?? [];
+  const nobody = await loansOf({ s: `${m1.email} ${m2.email}` });
+  const asMember = await loansOf({ s: m1.email }, s1.token);
+  check(
+    "...oldest first when asked, nothing when the words match no single loan, and members are refused",
+    times.length >= 2 && times.every((t, i) => i === 0 || times[i - 1] <= t) &&
+      oldest.data.borrowsCount === times.length && nobody.data?.borrows.length === 0 && code(asMember) === "FORBIDDEN",
+    JSON.stringify({ oldest, nobody, asMember }),
+  );
 }
 
 async function cleanup() {

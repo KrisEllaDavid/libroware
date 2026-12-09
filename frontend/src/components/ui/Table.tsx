@@ -19,8 +19,11 @@ export const TableWrap: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
   children,
   ...rest
 }) => (
+  // `relative` so that whatever is positioned inside a table (a label for
+  // screen readers only, say) is clipped by this scroller too, rather than
+  // widening the page on a phone.
   <div
-    className={cn("w-full overflow-x-auto [-webkit-overflow-scrolling:touch]", className)}
+    className={cn("relative w-full overflow-x-auto [-webkit-overflow-scrolling:touch]", className)}
     {...rest}
   >
     {children}

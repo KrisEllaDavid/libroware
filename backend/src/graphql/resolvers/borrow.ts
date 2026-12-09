@@ -61,6 +61,42 @@ async function markOverdue(prisma: Db, where: Prisma.BorrowWhereInput = {}): Pro
   });
 }
 
+interface BorrowFilter {
+  status?: BorrowStatus | null;
+  statuses?: BorrowStatus[] | null;
+  search?: string | null;
+}
+
+/**
+ * The staff lists' filters. Every word of the search must match somewhere:
+ * the title, or the member's name, email or matricule ("Achebe Nkoulou").
+ */
+function borrowWhere({ status, statuses, search }: BorrowFilter): Prisma.BorrowWhereInput {
+  const wanted = [...(statuses ?? []), ...(status ? [status] : [])];
+  const words = search?.trim() ? search.trim().split(/\s+/).slice(0, 4) : [];
+  const like = (word: string) => ({ contains: word, mode: "insensitive" as const });
+  return {
+    ...(wanted.length > 0 && { status: { in: wanted } }),
+    ...(words.length > 0 && {
+      AND: words.map((word) => ({
+        OR: [
+          { book: { title: like(word) } },
+          { user: { firstName: like(word) } },
+          { user: { lastName: like(word) } },
+          { user: { email: like(word) } },
+          { user: { matricule: like(word) } },
+        ],
+      })),
+    }),
+  };
+}
+
+const BORROW_ORDER = {
+  NEWEST: { borrowedAt: "desc" },
+  OLDEST: { borrowedAt: "asc" },
+  DUE: { dueDate: "asc" },
+} as const satisfies Record<string, Prisma.BorrowOrderByWithRelationInput>;
+
 function parseFutureDate(value: string, pastMessage: string): Date {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) throw userError("Invalid dueDate format");
@@ -79,13 +115,18 @@ export const borrowResolvers = {
       return borrow;
     },
 
-    borrows: async (_: unknown, args: Page & { status?: BorrowStatus | null }, ctx: Ctx) => {
+    borrows: async (
+      _: unknown,
+      args: Page & BorrowFilter & { order?: keyof typeof BORROW_ORDER | null },
+      ctx: Ctx,
+    ) => {
       requireStaff(ctx);
       await markOverdue(ctx.prisma);
       return ctx.prisma.borrow.findMany({
-        where: args.status ? { status: args.status } : {},
+        where: borrowWhere(args),
         ...page(args, 10),
-        orderBy: { borrowedAt: "desc" },
+        // The id breaks ties, so pages never repeat or skip a loan.
+        orderBy: [BORROW_ORDER[args.order ?? "NEWEST"], { id: "asc" }],
         include: withUserAndBook,
       });
     },
@@ -137,9 +178,11 @@ export const borrowResolvers = {
       });
     },
 
-    borrowsCount: (_: unknown, { status }: { status?: BorrowStatus | null }, ctx: Ctx) => {
+    borrowsCount: async (_: unknown, args: BorrowFilter, ctx: Ctx) => {
       requireStaff(ctx);
-      return ctx.prisma.borrow.count({ where: status ? { status } : {} });
+      // Counted after late loans are marked, as the list beside it is.
+      await markOverdue(ctx.prisma);
+      return ctx.prisma.borrow.count({ where: borrowWhere(args) });
     },
 
     overdueBorrows: async (_: unknown, __: unknown, ctx: Ctx) => {

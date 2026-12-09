@@ -19,9 +19,11 @@
  * never what they hold: screens ask the API again, through its usual checks.
  */
 
-import type { Request, Response } from "express";
+import type { Request, RequestHandler, Response } from "express";
 import { sessionExpiry, tokenFromRequest, verifySessionToken } from "../auth.js";
+import type { Db } from "../db.js";
 import { isStaff } from "../graphql/context.js";
+import { accountRole } from "./session.js";
 
 /** What everyone signed in can see: the catalogue and the library's settings. */
 const SHARED = new Set([
@@ -65,6 +67,12 @@ export class ChangeSet {
   /** For a request that only reads: what it writes on the way is not announced. */
   mute(): void {
     this.muted = true;
+  }
+
+  /** Whose accounts (User rows) changed; `any` when that could not be told. */
+  accounts(): { ids: Set<string>; any: boolean } | null {
+    const audience = this.models.get("User");
+    return audience ? { ids: audience.owners, any: audience.anyOwner } : null;
   }
 
   /** True the first time only: a request's changes are announced once. */
@@ -189,6 +197,27 @@ function send(stream: Stream, event: string, data: unknown): void {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
+/** Set by eventsRoute: where to read an account's current role. */
+let accountsDb: Db | null = null;
+
+/**
+ * A stream whose account changed hears from then on as the account now is:
+ * staff or member, or not at all once it is deleted (the tab then finds
+ * itself signed out when it reconnects).
+ */
+async function recheck(changed: { ids: Set<string>; any: boolean }): Promise<void> {
+  const db = accountsDb;
+  if (!db) return;
+  const affected = [...streams].filter((s) => changed.any || changed.ids.has(s.userId));
+  const roles = new Map<string, ReturnType<typeof accountRole>>();
+  for (const stream of affected) {
+    if (!roles.has(stream.userId)) roles.set(stream.userId, accountRole(db, stream.userId));
+    const role = await roles.get(stream.userId);
+    if (role) stream.staff = isStaff(role);
+    else stream.close();
+  }
+}
+
 /** Tells every stream that may hear of these changes (once per set). */
 export function publish(changes: ChangeSet): void {
   if (!changes.claim()) return;
@@ -196,16 +225,31 @@ export function publish(changes: ChangeSet): void {
     const { models, mine } = changes.forViewer(stream.userId, stream.staff);
     if (models.length > 0) send(stream, "change", { models, mine });
   }
+  const accounts = changes.accounts();
+  if (accounts) {
+    recheck(accounts).catch((err: unknown) => console.error("[live] could not recheck accounts:", (err as Error).message));
+  }
 }
 
 /** GET /events: a text/event-stream held open while the tab is visible. */
-export function eventsRoute(req: Request, res: Response): void {
+export function eventsRoute(db: Db): RequestHandler {
+  accountsDb = db;
+  return (req, res, next) => {
+    open(db, req, res).catch(next);
+  };
+}
+
+async function open(db: Db, req: Request, res: Response): Promise<void> {
   const token = tokenFromRequest(req);
-  const viewer = verifySessionToken(token);
-  if (!token || !viewer) {
+  const claimed = verifySessionToken(token);
+  const role = claimed ? await accountRole(db, claimed.userId) : null;
+  if (!token || !claimed || !role) {
     res.status(401).json({ error: "Not authenticated" });
     return;
   }
+  // The tab may have gone while the account was read.
+  if (req.destroyed || res.writableEnded) return;
+  const viewer = { userId: claimed.userId, role };
 
   res.status(200).set({
     "Content-Type": "text/event-stream; charset=utf-8",

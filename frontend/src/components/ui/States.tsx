@@ -221,6 +221,8 @@ export interface AlertProps {
   title?: React.ReactNode;
   children?: React.ReactNode;
   className?: string;
+  /** A button that deals with it — beside the text, or under it on a phone. */
+  action?: React.ReactNode;
 }
 
 const ALERT_TONES = {
@@ -255,6 +257,7 @@ export const Alert: React.FC<AlertProps> = ({
   title,
   children,
   className,
+  action,
 }) => {
   const t = ALERT_TONES[tone];
   return (
@@ -263,9 +266,12 @@ export const Alert: React.FC<AlertProps> = ({
       role={tone === "danger" ? "alert" : "status"}
     >
       <Icon name={t.glyph} size={18} className={cn("mt-px shrink-0", t.icon)} />
-      <div className={cn("min-w-0 text-sm leading-relaxed", t.text)}>
-        {title && <p className="font-semibold">{title}</p>}
-        {children && <div className={title ? "mt-0.5" : undefined}>{children}</div>}
+      <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className={cn("min-w-0 text-sm leading-relaxed", t.text)}>
+          {title && <p className="font-semibold">{title}</p>}
+          {children && <div className={title ? "mt-0.5" : undefined}>{children}</div>}
+        </div>
+        {action && <div className="shrink-0">{action}</div>}
       </div>
     </div>
   );

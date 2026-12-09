@@ -1,7 +1,9 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@apollo/client';
+import { useNavigate } from 'react-router-dom';
 import {
+  PENDING_REQUEST_COUNT,
   GET_DASHBOARD_STATS,
   GET_BORROW_TRENDS,
   GET_TOP_BORROWED_BOOKS,
@@ -12,6 +14,8 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from 'recharts';
 import {
+  Alert,
+  Button,
   Card,
   CardBody,
   CardHeader,
@@ -66,11 +70,14 @@ const AnalyticsDashboard: React.FC = () => {
   const { t } = useTranslation();
   const { finesEnabled, formatMoney } = useInstitution();
   const chart = useChartTheme();
+  const navigate = useNavigate();
 
   const { data: statsData, loading: statsLoading } = useQuery(GET_DASHBOARD_STATS, { fetchPolicy: 'network-only' });
   const { data: trendsData, loading: trendsLoading } = useQuery(GET_BORROW_TRENDS, { variables: { months: 12 }, fetchPolicy: 'network-only' });
   const { data: topData,    loading: topLoading }    = useQuery(GET_TOP_BORROWED_BOOKS, { variables: { take: 8 }, fetchPolicy: 'network-only' });
   const { data: catData,    loading: catLoading }    = useQuery(GET_CATEGORY_BORROW_STATS, { fetchPolicy: 'network-only' });
+  const { data: pendingData } = useQuery<{ borrowsCount: number }>(PENDING_REQUEST_COUNT, { fetchPolicy: 'cache-and-network' });
+  const pending = pendingData?.borrowsCount ?? 0;
 
   const s = statsData?.dashboardStats;
   const trends = trendsData?.borrowTrends ?? [];
@@ -95,6 +102,20 @@ const AnalyticsDashboard: React.FC = () => {
           'Circulation, membership and inventory at a glance.'
         )}
       />
+
+      {/* Requests wait on staff: say so where staff land, with the way to them. */}
+      {pending > 0 && (
+        <Alert
+          tone="warning"
+          action={
+            <Button size="sm" variant="secondary" icon="arrowRight" onClick={() => navigate('/admin?tab=pending')}>
+              {t('circulation.review')}
+            </Button>
+          }
+        >
+          {t('circulation.pendingNotice', { count: pending })}
+        </Alert>
+      )}
 
       {/* ── KPIs ── */}
       {statsLoading ? (

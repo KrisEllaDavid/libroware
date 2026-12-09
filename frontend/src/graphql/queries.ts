@@ -606,3 +606,10 @@ export const GET_BOOK_EBOOKS = gql`
   }
   ${BOOK_FORMAT_FIELDS}
 `;
+
+/** Borrow requests waiting for a member of staff to approve or decline them. */
+export const PENDING_REQUEST_COUNT = gql`
+  query PendingRequestCount {
+    borrowsCount(status: PENDING_APPROVAL)
+  }
+`;

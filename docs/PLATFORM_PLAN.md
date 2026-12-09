@@ -285,6 +285,21 @@ Progress:
       saved at login, which is why a new profile photo used to stay old in the nav. Settings
       drafts follow the saved values but never overwrite unsaved edits. nginx passes
       `/api/events` unbuffered.
+- [x] Roles checked on every request; Requests & loans; History (2026-12-09). The session
+      token now only says who signed in: role and deletion are read from the account on
+      each request, the upload route and the live stream included, so a librarian made a
+      member loses staff access at once with the same session, and a deleted account's
+      session and open streams stop (a changed account is rechecked on the streams).
+      The desk page is now "Requests & loans": the requests waiting for approval always
+      show, oldest first, and say where requests come from when there are none; the tab
+      carries an amber count, and the dashboard says when requests wait, with a link.
+      Loans on the desk are searched and paged on the server (`borrows(statuses, search,
+      order)`), overdue ones included, which the old list missed. "Borrow history" became
+      "History", with two views: Loans (filter by requests, on loan, overdue, returned) and
+      Reading (`readingHistory`: who read which e-book and volume, page reached, when they
+      started and last read; staff only; `ReadingProgress.startedAt` added). Both pages,
+      their dialogs and the pager are in French too. The admin tab now follows the address,
+      so links, Back and reload land on the right tab.
 
 ## 7. Phase 5: UI rebuild (shadcn, responsive per role)
 

@@ -18,7 +18,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { type Request, type RequestHandler } from "express";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
-import { tokenFromRequest, verifySessionToken } from "./auth.js";
+import { tokenFromRequest, type Viewer } from "./auth.js";
 import { config } from "./config.js";
 import { auditContext, db, disconnectDb } from "./db.js";
 import type { Ctx } from "./graphql/context.js";
@@ -30,6 +30,7 @@ import { getInstitution } from "./services/institution.js";
 import { adoptLegacyFiles } from "./services/storage/adopt.js";
 import { ebookUploads } from "./services/ebooks/upload.js";
 import { ChangeSet, closeStreams, eventsRoute, publish } from "./services/live.js";
+import { sessionViewer } from "./services/session.js";
 import { startRemoteCopier } from "./services/storage/remote.js";
 import { fileRoute } from "./services/storage/serve.js";
 
@@ -83,15 +84,24 @@ async function checkStorage(): Promise<void> {
 }
 
 /**
- * Who is acting, for the audit log, and what they change, for the live
- * updates. GraphQL requests publish their changes once the resolvers are done
- * (the plugin below), so any transaction has committed and a screen that
- * refetches at once sees the change. Other routes publish when the response
- * is done.
+ * Who is acting, with their role as their account has it now (kept in
+ * res.locals.viewer for the GraphQL context), for the audit log; and what they
+ * change, for the live updates. GraphQL requests publish their changes once
+ * the resolvers are done (the plugin below), so any transaction has committed
+ * and a screen that refetches at once sees the change. Other routes publish
+ * when the response is done.
  */
-const requestScope: RequestHandler = (req, res, next) => {
-  const viewer = verifySessionToken(tokenFromRequest(req));
+const requestScope: RequestHandler = async (req, res, next) => {
+  let viewer: Viewer | null;
+  try {
+    viewer = await sessionViewer(db, req);
+  } catch (err) {
+    next(err);
+    return;
+  }
+  res.locals.viewer = viewer;
   const changes = new ChangeSet();
+  res.locals.changes = changes;
   res.once("close", () => publish(changes));
   auditContext.run({ userId: viewer?.userId ?? null, changes }, next);
 };
@@ -186,7 +196,7 @@ async function main(): Promise<void> {
   app.use("/uploads", apiCors, globalLimiter, requestScope, ebookUploads(db));
 
   // Live updates: one stream per open tab (the web app calls /api/events).
-  app.get("/events", apiCors, globalLimiter, eventsRoute);
+  app.get("/events", apiCors, globalLimiter, eventsRoute(db));
 
   app.use(
     "/graphql",
@@ -196,7 +206,7 @@ async function main(): Promise<void> {
     requestScope,
     expressMiddleware(server, {
       context: async ({ req, res }): Promise<Ctx> => {
-        const viewer = verifySessionToken(tokenFromRequest(req));
+        const viewer = res.locals.viewer as Viewer | null;
         return {
           prisma: db,
           userId: viewer?.userId ?? null,

@@ -1,13 +1,16 @@
-import React, { useState, useEffect } from "react";
-import { useQuery, useMutation } from "@apollo/client";
-import { gql } from "@apollo/client";
+import React, { useState } from "react";
+import { gql, useMutation, useQuery } from "@apollo/client";
+import { useTranslation } from "react-i18next";
 import Modal from "../Modal";
+import Pagination from "../common/Pagination";
+import { categoryLabel } from "../members/memberFields";
 import { SEARCH_MEMBERS, GET_BOOKS } from "../../graphql/queries";
 import { CREATE_BORROW, APPROVE_BORROW, REJECT_BORROW } from "../../graphql/mutations";
 import { useToast } from "../../context/ToastContext";
 import { useInstitution } from "../../context/InstitutionContext";
-import { fmtDate, isPast, daysPast } from "../../utils/date";
+import { daysPast, isPast } from "../../utils/date";
 import type { LoanRule, MemberCategory } from "../../types";
+import { useDay, useKeepPageInRange, usePage, useSearchTerm } from "./paging";
 import {
   Alert,
   Avatar,
@@ -17,6 +20,7 @@ import {
   CardHeader,
   EmptyState,
   ErrorState,
+  Icon,
   PageHeader,
   SearchInput,
   Segmented,
@@ -37,53 +41,48 @@ import {
   cn,
 } from "../ui";
 
-// ── Approval requests ──────────────────────────────────────────────────────────
-const GET_APPROVAL_REQUESTS = gql`
-  query GetApprovalRequests {
-    borrows(status: PENDING_APPROVAL) {
+/*
+ * The circulation desk: members' requests waiting for a decision, and every
+ * book out on loan. Members ask from the catalogue; their request holds a copy
+ * until a librarian or an administrator approves or declines it here.
+ */
+
+const REQUESTS_PAGE = 10;
+const LOANS_PAGE = 25;
+
+const REQUESTS = gql`
+  query CirculationRequests($skip: Int, $take: Int) {
+    borrows(status: PENDING_APPROVAL, order: OLDEST, skip: $skip, take: $take) {
       id
       borrowedAt
       dueDate
       note
-      status
-      user { id firstName lastName email }
-      book { id title isbn authors { name } coverImage }
+      user { id firstName lastName email matricule category }
+      book { id title authors { name } coverImage }
     }
+    borrowsCount(status: PENDING_APPROVAL)
   }
 `;
 
-// ── Active borrows ─────────────────────────────────────────────────────────────
-const GET_ACTIVE_BORROWS = gql`
-  query GetActiveBorrows {
-    borrows(status: BORROWED) {
+const LOANS = gql`
+  query CirculationLoans($skip: Int, $take: Int, $search: String) {
+    borrows(statuses: [BORROWED, OVERDUE], search: $search, order: DUE, skip: $skip, take: $take) {
       id
-      user { id firstName lastName email category loanRule { category loanDays maxRenewals } }
-      book { id title isbn authors { name } }
       borrowedAt
       dueDate
       status
       renewals
+      user { id firstName lastName email matricule category loanRule { category loanDays maxRenewals } }
+      book { id title authors { name } }
     }
-  }
-`;
-
-const GET_ALL_BORROWS = gql`
-  query GetAllBorrows {
-    borrows {
-      id
-      user { id firstName lastName email category loanRule { category loanDays maxRenewals } }
-      book { id title isbn authors { name } }
-      borrowedAt
-      dueDate
-      status
-      renewals
-    }
+    borrowsCount(statuses: [BORROWED, OVERDUE], search: $search)
+    overdue: borrowsCount(status: OVERDUE)
   }
 `;
 
 const UPDATE_BORROW = gql`
   mutation UpdateBorrow($id: ID!, $input: BorrowUpdateInput!) {
-    updateBorrow(id: $id, input: $input) { id status returnedAt }
+    updateBorrow(id: $id, input: $input) { id status dueDate renewals }
   }
 `;
 
@@ -94,32 +93,33 @@ const RETURN_BOOK = gql`
 `;
 
 const EXTEND_GRACE_DAYS = [3, 7, 14];
+const CHECKOUT_DAYS = [7, 14, 21, 30];
 
-type ApprovalBorrow = {
+type Request = {
   id: string;
   borrowedAt: string;
   dueDate: string;
   note: string | null;
-  status: string;
-  user: { id: string; firstName: string; lastName: string; email: string };
-  book: { id: string; title: string; isbn: string; authors: { name: string }[]; coverImage: string | null };
+  user: { id: string; firstName: string; lastName: string; email: string; matricule: string | null; category: MemberCategory };
+  book: { id: string; title: string; authors: { name: string }[]; coverImage: string | null };
 };
 
-type ActiveBorrow = {
+type Loan = {
   id: string;
+  borrowedAt: string;
+  dueDate: string;
+  status: "BORROWED" | "OVERDUE";
+  renewals: number;
   user: {
     id: string;
     firstName: string;
     lastName: string;
     email: string;
+    matricule: string | null;
     category: MemberCategory;
-    loanRule: { loanDays: number; maxRenewals: number };
+    loanRule: { loanDays: number; maxRenewals: number } | null;
   };
-  book: { id: string; title: string; isbn: string; authors: { name: string }[] };
-  borrowedAt: string;
-  dueDate: string;
-  status: "BORROWED" | "RETURNED" | "OVERDUE";
-  renewals: number;
+  book: { id: string; title: string; authors: { name: string }[] };
 };
 
 type CheckoutMember = {
@@ -136,170 +136,208 @@ type CheckoutMember = {
   loanRule: LoanRule;
 };
 
+type LendableBook = { id: string; title: string; available: number; format?: string };
+
+const fullName = (u: { firstName: string; lastName: string }) => `${u.firstName} ${u.lastName}`;
+const authors = (b: { authors: { name: string }[] }) => b.authors.map((a) => a.name).join(", ");
+
 /** A few lengths to pick from, with the member's own loan period among them. */
 const withPeriod = (period: number | undefined, choices: number[]) =>
   Array.from(new Set(period ? [period, ...choices] : choices)).sort((a, b) => a - b);
 
-const books = (n: number) => `${n} ${n === 1 ? "book" : "books"}`;
-
-const PLURAL: Record<MemberCategory, string> = {
-  STUDENT: "Students",
-  TEACHER: "Teachers",
-  STAFF: "Staff",
-  VISITOR: "Visitors",
+/** The due date an extension gives: counted from today when the loan is already late. */
+const extendedDue = (dueDate: string, days: number) => {
+  const base = isPast(dueDate) ? new Date() : new Date(dueDate);
+  base.setDate(base.getDate() + days);
+  return base.toISOString();
 };
 
-// ── Approval section ──────────────────────────────────────────────────────────
-const ApprovalSection: React.FC<{ onRefetchActive: () => void }> = ({ onRefetchActive }) => {
+const fieldLabel = "mb-1.5 text-[0.8125rem] font-medium text-gray-700 dark:text-gray-300";
+
+// ── Requests ──────────────────────────────────────────────────────────────────
+
+const RequestQueue: React.FC<{ onDecided: () => void }> = ({ onDecided }) => {
+  const { t } = useTranslation();
+  const day = useDay();
   const { addToast } = useToast();
-  const [rejectTarget, setRejectTarget] = useState<ApprovalBorrow | null>(null);
-  const [rejectReason, setRejectReason] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [declining, setDeclining] = useState<Request | null>(null);
+  const [reason, setReason] = useState("");
 
-  const { data, loading, refetch } = useQuery(GET_APPROVAL_REQUESTS, {
-    fetchPolicy: 'network-only',
-    pollInterval: 15000,
+  const [page, setPage] = usePage([]);
+  const { data, previousData, loading, error, refetch } = useQuery<{ borrows: Request[]; borrowsCount: number }>(REQUESTS, {
+    variables: { skip: page * REQUESTS_PAGE, take: REQUESTS_PAGE },
+    fetchPolicy: "cache-and-network",
   });
+  const shown = data ?? previousData;
+  const requests = shown?.borrows ?? [];
+  const count = shown?.borrowsCount ?? 0;
+  useKeepPageInRange(shown?.borrowsCount, REQUESTS_PAGE, page, setPage);
 
-  const [approveBorrow, { loading: approveLoading }] = useMutation(APPROVE_BORROW, {
-    onCompleted: (d) => {
-      addToast(`"${d.approveBorrow.book.title}" approved for ${d.approveBorrow.user.firstName} ${d.approveBorrow.user.lastName}`, 'success');
-      refetch();
-      onRefetchActive();
-    },
-    onError: (e) => addToast(e.message, 'error'),
-  });
+  const [approveBorrow] = useMutation(APPROVE_BORROW);
+  const [rejectBorrow, { loading: rejecting }] = useMutation(REJECT_BORROW);
 
-  const [rejectBorrow, { loading: rejectLoading }] = useMutation(REJECT_BORROW, {
-    onCompleted: () => {
-      addToast('Request rejected', 'info');
-      setRejectTarget(null);
-      setRejectReason('');
-      refetch();
-      onRefetchActive();
-    },
-    onError: (e) => addToast(e.message, 'error'),
-  });
+  const refresh = () => {
+    refetch();
+    onDecided();
+  };
 
-  const formatDate = fmtDate;
+  const approve = async (req: Request) => {
+    setBusy(req.id);
+    try {
+      await approveBorrow({ variables: { id: req.id } });
+      addToast(t("circulation.lentTo", { title: req.book.title, name: fullName(req.user) }), "success");
+      refresh();
+    } catch (e) {
+      addToast((e as Error).message, "error");
+    } finally {
+      setBusy(null);
+    }
+  };
 
-  const requests: ApprovalBorrow[] = data?.borrows || [];
+  const decline = async () => {
+    if (!declining) return;
+    try {
+      await rejectBorrow({ variables: { id: declining.id, reason: reason.trim() || undefined } });
+    } catch (e) {
+      addToast((e as Error).message, "error");
+      throw e;
+    }
+    addToast(t("circulation.declined"), "info");
+    setReason("");
+    refresh();
+  };
 
-  if (loading && requests.length === 0) {
-    return (
-      <Card>
+  const body = () => {
+    if (error && !shown) {
+      return <ErrorState message={error.message} onRetry={() => refetch()} className="m-5" />;
+    }
+    if (loading && !shown) {
+      return (
         <div className="space-y-3 p-5 sm:p-6">
-          <Skeleton className="h-4 w-44" />
+          <Skeleton className="h-16 w-full" />
           <Skeleton className="h-16 w-full" />
         </div>
-      </Card>
-    );
-  }
-
-  if (requests.length === 0) return null;
-
-  return (
-    <>
-      {/*
-        The approval queue is work waiting on a librarian, so it leads the page
-        and carries an amber left edge — the only element on the screen that
-        does, which is what makes it read as "handle me first" without needing
-        a banner.
-      */}
-      <Card className="overflow-hidden border-l-4 border-l-amber-500">
-        <CardHeader
-          title="Awaiting approval"
-          description={`${requests.length} request${requests.length === 1 ? "" : "s"} from members`}
-        />
-
-        <div className="divide-y divide-gray-100 dark:divide-gray-800">
+      );
+    }
+    if (count === 0) {
+      // Says where requests come from, so an empty queue doesn't read as a
+      // missing feature.
+      return (
+        <div className="flex items-start gap-3 px-5 py-5 sm:px-6">
+          <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+            <Icon name="inbox" size={16} />
+          </span>
+          <p className="max-w-prose text-sm leading-relaxed text-gray-500 dark:text-gray-400">
+            {t("circulation.noRequestsHint")}
+          </p>
+        </div>
+      );
+    }
+    return (
+      <>
+        <ul className="divide-y divide-gray-100 dark:divide-gray-800">
           {requests.map((req) => (
-            <div key={req.id} className="flex flex-col gap-4 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
-              <div className="h-16 w-12 shrink-0 overflow-hidden rounded-md shadow-xs">
-                <BookCover title={req.book.title} src={req.book.coverImage} size="sm" rounded="rounded-md" />
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <p className="break-words text-sm font-semibold text-gray-900 dark:text-white">
-                  {req.book.title}
-                </p>
-                <p className="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">
-                  {req.book.authors.map((a) => a.name).join(', ')}
-                </p>
-                <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
-                  <span className="font-medium text-gray-700 dark:text-gray-300">
-                    {req.user.firstName} {req.user.lastName}
-                  </span>{' '}
-                  · {req.user.email}
-                </p>
-                <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
-                  Requested {formatDate(req.borrowedAt)} · due {formatDate(req.dueDate)}
-                </p>
-                {req.note && (
-                  /* The member's own words, set apart by a rule rather than
-                     italics so a long note stays readable. */
-                  <p className="mt-2 border-l-2 border-gray-200 pl-2.5 text-xs leading-relaxed text-gray-500 dark:border-gray-700 dark:text-gray-400 line-clamp-3">
-                    {req.note}
+            <li key={req.id} className="flex flex-col gap-4 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
+              <div className="flex min-w-0 flex-1 gap-4">
+                <div className="h-16 w-12 shrink-0 overflow-hidden rounded-md shadow-xs">
+                  <BookCover title={req.book.title} src={req.book.coverImage} size="sm" rounded="rounded-md" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-sm font-semibold text-gray-900 dark:text-white">{req.book.title}</p>
+                  {req.book.authors.length > 0 && (
+                    <p className="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">{authors(req.book)}</p>
+                  )}
+                  <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+                    <span className="font-medium text-gray-700 dark:text-gray-300">{fullName(req.user)}</span>
+                    {req.user.matricule && <span className="tabular-nums">· {req.user.matricule}</span>}
+                    <Tag size="sm" tone="neutral">{categoryLabel(t, req.user.category)}</Tag>
                   </p>
-                )}
+                  <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                    {t("circulation.requested", { date: day(req.borrowedAt), due: day(req.dueDate) })}
+                  </p>
+                  {req.note && (
+                    /* The member's own words, set apart by a rule rather than
+                       italics so a long note stays readable. */
+                    <p className="mt-2 line-clamp-3 border-l-2 border-gray-200 pl-2.5 text-xs leading-relaxed text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                      {req.note}
+                    </p>
+                  )}
+                </div>
               </div>
 
-              <div className="flex shrink-0 gap-2">
+              <div className="flex shrink-0 gap-2 sm:self-center">
                 <Button
                   variant="primary"
                   size="sm"
                   icon="check"
-                  onClick={() => approveBorrow({ variables: { id: req.id } })}
-                  disabled={approveLoading}
+                  loading={busy === req.id}
+                  disabled={busy !== null}
+                  onClick={() => approve(req)}
                 >
-                  Approve
+                  {t("circulation.approve")}
                 </Button>
                 <Button
                   size="sm"
                   icon="close"
-                  onClick={() => { setRejectTarget(req); setRejectReason(''); }}
-                  disabled={approveLoading}
+                  disabled={busy !== null}
+                  onClick={() => {
+                    setDeclining(req);
+                    setReason("");
+                  }}
                   className="text-red-600 hover:border-red-300 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/30"
                 >
-                  Reject
+                  {t("circulation.decline")}
                 </Button>
               </div>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
+        <Pagination page={page} pageSize={REQUESTS_PAGE} total={count} onPage={setPage} />
+      </>
+    );
+  };
+
+  return (
+    <>
+      {/*
+        Work waiting for staff, so it leads the page; the amber edge marks it
+        as the thing to handle first, and only while something is waiting.
+      */}
+      <Card className={cn("overflow-hidden", count > 0 && "border-l-4 border-l-amber-500")}>
+        <CardHeader
+          title={t("circulation.requestsTitle")}
+          description={count > 0 ? t("circulation.waiting", { count }) : t("circulation.noRequests")}
+        />
+        {body()}
       </Card>
 
-      {/* Reject Reason Modal */}
       <Modal
-        isOpen={!!rejectTarget}
-        title="Reject Borrow Request"
-        confirmText={rejectLoading ? 'Rejecting…' : 'Reject Request'}
-        cancelText="Cancel"
-        onConfirm={() => {
-          if (!rejectTarget) return;
-          rejectBorrow({ variables: { id: rejectTarget.id, reason: rejectReason.trim() || undefined } });
+        isOpen={!!declining}
+        title={t("circulation.declineTitle")}
+        confirmText={rejecting ? t("circulation.declining") : t("circulation.decline")}
+        cancelText={t("circulation.cancel")}
+        onConfirm={decline}
+        onCancel={() => {
+          setDeclining(null);
+          setReason("");
         }}
-        onCancel={() => { setRejectTarget(null); setRejectReason(''); }}
+        confirmDisabled={rejecting}
         type="warning"
         showToast={false}
       >
-        {rejectTarget && (
+        {declining && (
           <div className="space-y-4">
             <p className="text-sm text-gray-600 dark:text-gray-300">
-              Reject the request for{' '}
-              <span className="font-medium text-gray-900 dark:text-white">"{rejectTarget.book.title}"</span>{' '}
-              by{' '}
-              <span className="font-medium text-gray-900 dark:text-white">
-                {rejectTarget.user.firstName} {rejectTarget.user.lastName}
-              </span>
-              ? The book will be made available again.
+              {t("circulation.declineBody", { name: fullName(declining.user), title: declining.book.title })}
             </p>
             <Textarea
-              label="Reason"
-              hint="Optional. The member sees this on their request."
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
+              label={t("circulation.reason")}
+              hint={t("circulation.reasonHint")}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
               rows={3}
-              placeholder="e.g. Reserved for another member, account on hold"
+              placeholder={t("circulation.reasonPlaceholder")}
             />
           </div>
         )}
@@ -308,185 +346,73 @@ const ApprovalSection: React.FC<{ onRefetchActive: () => void }> = ({ onRefetchA
   );
 };
 
-// ── Active borrows section ─────────────────────────────────────────────────────
-const PendingRequests: React.FC = () => {
-  const [selectedBorrow, setSelectedBorrow] = useState<ActiveBorrow | null>(null);
-  const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
-  const [isExtendModalOpen, setIsExtendModalOpen] = useState(false);
-  const [extendDays, setExtendDays] = useState<number>(EXTEND_GRACE_DAYS[0]);
-  const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState(false);
-  const [memberSearch, setMemberSearch] = useState("");
-  const [selectedMember, setSelectedMember] = useState<CheckoutMember | null>(null);
-  const [bookSearch, setBookSearch] = useState("");
-  const [selectedBook, setSelectedBook] = useState<{ id: string; title: string; available: number } | null>(null);
-  const [checkoutDays, setCheckoutDays] = useState<number>(14);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [borrows, setBorrows] = useState<ActiveBorrow[]>([]);
-  const [useFallbackQuery, setUseFallbackQuery] = useState(false);
+// ── Loans ─────────────────────────────────────────────────────────────────────
+
+const Circulation: React.FC = () => {
+  const { t } = useTranslation();
+  const day = useDay();
   const { addToast } = useToast();
-  const { finesEnabled, formatMoney } = useInstitution();
-  const owed = finesEnabled ? selectedMember?.outstandingFines ?? 0 : 0;
-  // Nobody may hold more books than their category allows, the desk included.
-  const memberRule = selectedMember?.loanRule;
-  const memberAtLimit = selectedMember && memberRule ? selectedMember.heldLoanCount >= memberRule.maxLoans : false;
+  const { search, setSearch, term, clear } = useSearchTerm();
 
-  const chooseMember = (member: CheckoutMember | null) => {
-    setSelectedMember(member);
-    if (member?.loanRule) setCheckoutDays(member.loanRule.loanDays);
+  const [returning, setReturning] = useState<Loan | null>(null);
+  const [extending, setExtending] = useState<Loan | null>(null);
+  const [extendDays, setExtendDays] = useState(EXTEND_GRACE_DAYS[0]);
+  const [checkingOut, setCheckingOut] = useState(false);
+
+  const [page, setPage] = usePage([term]);
+  const { data, previousData, loading, error, refetch } = useQuery<{
+    borrows: Loan[];
+    borrowsCount: number;
+    overdue: number;
+  }>(LOANS, {
+    variables: { skip: page * LOANS_PAGE, take: LOANS_PAGE, search: term || null },
+    fetchPolicy: "cache-and-network",
+  });
+  const shown = data ?? previousData;
+  const loans = shown?.borrows ?? [];
+  const count = shown?.borrowsCount ?? 0;
+  const overdue = shown?.overdue ?? 0;
+  useKeepPageInRange(shown?.borrowsCount, LOANS_PAGE, page, setPage);
+
+  const [returnBook, { loading: returnLoading }] = useMutation(RETURN_BOOK);
+  const [updateBorrow, { loading: extendLoading }] = useMutation(UPDATE_BORROW);
+
+  const confirmReturn = async () => {
+    if (!returning) return;
+    try {
+      await returnBook({ variables: { id: returning.id } });
+    } catch (e) {
+      addToast((e as Error).message, "error");
+      throw e;
+    }
+    addToast(t("circulation.returned", { title: returning.book.title }), "success");
+    refetch();
   };
 
-  // Primary: only BORROWED status
-  const {
-    loading: primaryLoading,
-    error: primaryError,
-    data: primaryData,
-    refetch: primaryRefetch,
-  } = useQuery(GET_ACTIVE_BORROWS, {
-    fetchPolicy: "network-only",
-    notifyOnNetworkStatusChange: true,
-    skip: useFallbackQuery,
-  });
-
-  // Fallback: all borrows
-  const {
-    loading: fallbackLoading,
-    error: fallbackError,
-    data: fallbackData,
-    refetch: fallbackRefetch,
-  } = useQuery(GET_ALL_BORROWS, {
-    fetchPolicy: "network-only",
-    notifyOnNetworkStatusChange: true,
-    skip: !useFallbackQuery,
-  });
-
-  useEffect(() => {
-    if (primaryError && !useFallbackQuery) {
-      setUseFallbackQuery(true);
-    }
-  }, [primaryError, useFallbackQuery]);
-
-  const loading = useFallbackQuery ? fallbackLoading : primaryLoading;
-  const error = useFallbackQuery ? fallbackError : primaryError;
-  const data = useFallbackQuery ? fallbackData : primaryData;
-  const refetch = useFallbackQuery ? fallbackRefetch : primaryRefetch;
-
-  useEffect(() => {
-    if (data?.borrows) {
-      const filtered = useFallbackQuery
-        ? data.borrows.filter((b: ActiveBorrow) => b.status === "BORROWED" || b.status === "OVERDUE")
-        : data.borrows;
-      setBorrows(filtered);
-    }
-  }, [data, useFallbackQuery]);
-
-  const [returnBook, { loading: returnLoading }] = useMutation(RETURN_BOOK, {
-    onCompleted: () => {
-      setIsReturnModalOpen(false);
-      setSelectedBorrow(null);
-      refetch();
-    },
-    onError: (e) => addToast(e.message, 'error'),
-  });
-
-  const { data: memberResults } = useQuery(SEARCH_MEMBERS, {
-    variables: { search: memberSearch, take: 8 },
-    skip: memberSearch.trim().length < 2,
-    fetchPolicy: "network-only",
-  });
-
-  const { data: bookResults } = useQuery(GET_BOOKS, {
-    variables: { searchTitle: bookSearch, take: 8 },
-    skip: bookSearch.trim().length < 2,
-    fetchPolicy: "network-only",
-  });
-
-  // An e-book only has no copies to hand over: it is read in the app.
-  const lendable = (bookResults?.books ?? []).filter((b: any) => b.format !== "DIGITAL");
-
-  const [createBorrow, { loading: checkoutLoading }] = useMutation(CREATE_BORROW, {
-    onCompleted: (d) => {
-      addToast(`"${d.createBorrow.book.title}" checked out successfully`, "success");
-      resetCheckout();
-      refetch();
-    },
-    onError: (e) => addToast(`Failed to check out book: ${e.message}`, "error"),
-  });
-
-  const [extendBorrow, { loading: extendLoading }] = useMutation(UPDATE_BORROW, {
-    onCompleted: () => {
-      addToast("Due date extended", "success");
-      setIsExtendModalOpen(false);
-      setSelectedBorrow(null);
-      refetch();
-    },
-    onError: (e) => addToast(`Failed to extend due date: ${e.message}`, "error"),
-  });
-
-  const handleReturn = (borrow: ActiveBorrow) => { setSelectedBorrow(borrow); setIsReturnModalOpen(true); };
-  const confirmReturn = () => { if (selectedBorrow) returnBook({ variables: { id: selectedBorrow.id } }); };
-
-  const handleExtend = (borrow: ActiveBorrow) => {
-    setSelectedBorrow(borrow);
+  const openExtend = (loan: Loan) => {
+    setExtending(loan);
     // A full loan period by default, as a renewal would give.
-    setExtendDays(borrow.user.loanRule?.loanDays ?? EXTEND_GRACE_DAYS[0]);
-    setIsExtendModalOpen(true);
-  };
-  const confirmExtend = () => {
-    if (!selectedBorrow) return;
-    const base = isOverdue(selectedBorrow.dueDate) ? new Date() : new Date(selectedBorrow.dueDate);
-    const newDueDate = new Date(base);
-    newDueDate.setDate(newDueDate.getDate() + extendDays);
-    extendBorrow({ variables: { id: selectedBorrow.id, input: { dueDate: newDueDate.toISOString() } } });
+    setExtendDays(loan.user.loanRule?.loanDays ?? EXTEND_GRACE_DAYS[0]);
   };
 
-  const resetCheckout = () => {
-    setIsCheckoutModalOpen(false);
-    setMemberSearch(""); setSelectedMember(null);
-    setBookSearch(""); setSelectedBook(null);
-    setCheckoutDays(14);
-  };
-
-  const confirmCheckout = () => {
-    if (!selectedMember || !selectedBook) return;
-    const dueDate = new Date();
-    dueDate.setDate(dueDate.getDate() + checkoutDays);
-    createBorrow({ variables: { input: { userId: selectedMember.id, bookId: selectedBook.id, dueDate: dueDate.toISOString() } } });
-  };
-
-  const formatDate = fmtDate;
-  const isOverdue = isPast;
-  const daysOverdue = daysPast;
-
-  const filteredBorrows = (borrows || [])
-    .filter((b) =>
-      searchTerm === '' ||
-      b.book.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      b.user.firstName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      b.user.lastName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      b.user.email.toLowerCase().includes(searchTerm.toLowerCase())
-    )
-    .sort((a, b) => {
-      const aDays = daysOverdue(a.dueDate);
-      const bDays = daysOverdue(b.dueDate);
-      if (aDays !== bDays) return bDays - aDays;
-      return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
-    });
-
-  const renderContent = () => {
-    if (error) {
-      return (
-        <ErrorState
-          title="Could not load active borrows"
-          message={error.message}
-          onRetry={() => {
-            if (!useFallbackQuery) setUseFallbackQuery(true);
-            else refetch();
-          }}
-        />
-      );
+  const confirmExtend = async () => {
+    if (!extending) return;
+    const due = extendedDue(extending.dueDate, extendDays);
+    try {
+      await updateBorrow({ variables: { id: extending.id, input: { dueDate: due } } });
+    } catch (e) {
+      addToast(t("circulation.extendFailed", { message: (e as Error).message }), "error");
+      throw e;
     }
+    addToast(t("circulation.extended", { date: day(due) }), "success");
+    refetch();
+  };
 
-    if (loading) {
+  const table = () => {
+    if (error && !shown) {
+      return <ErrorState title={t("circulation.loadFailed")} message={error.message} onRetry={() => refetch()} />;
+    }
+    if (loading && !shown) {
       return (
         <TableWrap>
           <Table>
@@ -499,414 +425,451 @@ const PendingRequests: React.FC = () => {
         </TableWrap>
       );
     }
-
-    if (filteredBorrows.length === 0) {
-      return (
+    if (loans.length === 0) {
+      return term ? (
+        <EmptyState
+          icon="search"
+          title={t("circulation.noMatch")}
+          description={t("circulation.noMatchHint", { term })}
+          action={
+            <Button variant="secondary" icon="close" onClick={clear}>
+              {t("circulation.clearSearch")}
+            </Button>
+          }
+        />
+      ) : (
         <EmptyState
           icon="checkCircle"
-          title={searchTerm ? "No matching borrows" : "Nothing is out on loan"}
-          description={
-            searchTerm
-              ? `Nothing matches "${searchTerm}".`
-              : "Every copy is back on the shelf."
-          }
+          title={t("circulation.nothingOut")}
+          description={t("circulation.nothingOutHint")}
           action={
-            searchTerm ? (
-              <Button variant="secondary" icon="close" onClick={() => setSearchTerm("")}>
-                Clear search
-              </Button>
-            ) : (
-              <Button variant="primary" icon="arrowRight" onClick={() => setIsCheckoutModalOpen(true)}>
-                Check out a book
-              </Button>
-            )
+            <Button variant="primary" icon="arrowRight" onClick={() => setCheckingOut(true)}>
+              {t("circulation.checkOut")}
+            </Button>
           }
         />
       );
     }
 
     return (
-      <TableWrap>
-        <Table>
-          <THead>
-            <TR className="hover:bg-transparent dark:hover:bg-transparent">
-              <TH>Book</TH>
-              <TH hideBelow="md">Member</TH>
-              <TH hideBelow="lg">Borrowed</TH>
-              <TH hideBelow="sm">Due</TH>
-              <TH hideBelow="sm">Status</TH>
-              <TH align="right">Actions</TH>
-            </TR>
-          </THead>
-          <TBody>
-            {filteredBorrows.map((borrow) => {
-              const late = isOverdue(borrow.dueDate);
-              const lateBy = daysOverdue(borrow.dueDate);
-              return (
-                <TR key={borrow.id}>
-                  <TD className="max-w-[20rem]">
-                    <p className="break-words font-medium text-gray-900 dark:text-white">
-                      {borrow.book.title}
-                    </p>
-                    <p className="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">
-                      {borrow.book.authors.map((a) => a.name).join(", ")}
-                    </p>
-                    <StackedMeta showBelow="md">
-                      {borrow.user.firstName} {borrow.user.lastName}
-                    </StackedMeta>
-                    <StackedMeta showBelow="sm" label="Due">
-                      {formatDate(borrow.dueDate)}
-                      {late && ` — ${lateBy}d overdue`}
-                    </StackedMeta>
-                  </TD>
-
-                  <TD hideBelow="md" className="max-w-[14rem]">
-                    <p className="truncate font-medium text-gray-800 dark:text-gray-100">
-                      {borrow.user.firstName} {borrow.user.lastName}
-                    </p>
-                    <p className="truncate text-xs text-gray-500 dark:text-gray-400">
-                      {borrow.user.email}
-                    </p>
-                  </TD>
-
-                  <TD hideBelow="lg" className="whitespace-nowrap text-gray-500 dark:text-gray-400">
-                    {formatDate(borrow.borrowedAt)}
-                  </TD>
-
-                  <TD hideBelow="sm" className="whitespace-nowrap">
-                    <span
-                      className={cn(
-                        late
-                          ? "font-medium text-red-600 dark:text-red-400"
-                          : "text-gray-600 dark:text-gray-300"
+      <>
+        <TableWrap>
+          <Table>
+            <THead>
+              <TR className="hover:bg-transparent dark:hover:bg-transparent">
+                <TH>{t("circulation.book")}</TH>
+                <TH hideBelow="md">{t("circulation.member")}</TH>
+                <TH hideBelow="lg">{t("circulation.borrowed")}</TH>
+                <TH hideBelow="sm">{t("circulation.due")}</TH>
+                <TH hideBelow="sm">{t("circulation.status")}</TH>
+                <TH align="right">
+                  <span className="sr-only">{t("circulation.actions")}</span>
+                </TH>
+              </TR>
+            </THead>
+            <TBody>
+              {loans.map((loan) => {
+                const late = loan.status === "OVERDUE" || isPast(loan.dueDate);
+                const lateBy = daysPast(loan.dueDate);
+                return (
+                  <TR key={loan.id}>
+                    <TD className="max-w-[20rem]">
+                      <p className="break-words font-medium text-gray-900 dark:text-white">{loan.book.title}</p>
+                      {loan.book.authors.length > 0 && (
+                        <p className="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">{authors(loan.book)}</p>
                       )}
-                    >
-                      {formatDate(borrow.dueDate)}
-                    </span>
-                    {late && (
-                      <p className="mt-0.5 text-2xs text-red-500">{lateBy} days late</p>
-                    )}
-                    {borrow.renewals > 0 && (
-                      <p className="mt-0.5 text-2xs text-gray-400 dark:text-gray-500">
-                        Renewed {borrow.renewals === 1 ? "once" : `${borrow.renewals} times`}
+                      <StackedMeta showBelow="md">{fullName(loan.user)}</StackedMeta>
+                      <StackedMeta showBelow="sm" label={t("circulation.due")}>
+                        {day(loan.dueDate)}
+                        {late && lateBy > 0 && ` · ${t("circulation.late", { count: lateBy })}`}
+                      </StackedMeta>
+                    </TD>
+
+                    <TD hideBelow="md" className="max-w-[14rem]">
+                      <p className="truncate font-medium text-gray-800 dark:text-gray-100">{fullName(loan.user)}</p>
+                      <p className="truncate text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                        {loan.user.matricule || loan.user.email}
                       </p>
-                    )}
-                  </TD>
+                    </TD>
 
-                  <TD hideBelow="sm">
-                    <Tag tone={late ? "danger" : "brand"} dot>
-                      {late ? "Overdue" : "On loan"}
-                    </Tag>
-                  </TD>
+                    <TD hideBelow="lg" className="whitespace-nowrap text-gray-500 dark:text-gray-400">
+                      {day(loan.borrowedAt)}
+                    </TD>
 
-                  <TD align="right">
-                    <RowActions className="gap-2">
-                      <Button size="sm" icon="calendar" onClick={() => handleExtend(borrow)}>
-                        Extend
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        icon="check"
-                        onClick={() => handleReturn(borrow)}
-                        disabled={returnLoading}
-                      >
-                        Return
-                      </Button>
-                    </RowActions>
-                  </TD>
-                </TR>
-              );
-            })}
-          </TBody>
-        </Table>
-      </TableWrap>
+                    <TD hideBelow="sm" className="whitespace-nowrap">
+                      <span className={late ? "font-medium text-red-600 dark:text-red-400" : "text-gray-600 dark:text-gray-300"}>
+                        {day(loan.dueDate)}
+                      </span>
+                      {late && lateBy > 0 && (
+                        <p className="mt-0.5 text-2xs text-red-500">{t("circulation.late", { count: lateBy })}</p>
+                      )}
+                      {loan.renewals > 0 && (
+                        <p className="mt-0.5 text-2xs text-gray-400 dark:text-gray-500">
+                          {t("circulation.renewed", { count: loan.renewals })}
+                        </p>
+                      )}
+                    </TD>
+
+                    <TD hideBelow="sm">
+                      <Tag tone={late ? "danger" : "brand"} dot>
+                        {late ? t("circulation.statusOverdue") : t("circulation.statusOnLoan")}
+                      </Tag>
+                    </TD>
+
+                    <TD align="right">
+                      {/* Stacked on a phone, Return on top, so both fit beside
+                          the title instead of off the edge of the card. */}
+                      <RowActions className="flex-col-reverse gap-2 sm:flex-row">
+                        <Button size="sm" icon="calendar" onClick={() => openExtend(loan)} className="w-full sm:w-auto">
+                          {t("circulation.extend")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          icon="check"
+                          onClick={() => setReturning(loan)}
+                          className="w-full sm:w-auto"
+                        >
+                          {t("circulation.return")}
+                        </Button>
+                      </RowActions>
+                    </TD>
+                  </TR>
+                );
+              })}
+            </TBody>
+          </Table>
+        </TableWrap>
+        <Pagination page={page} pageSize={LOANS_PAGE} total={count} onPage={setPage} />
+      </>
     );
   };
 
-  const overdueCount = filteredBorrows.filter((b) => isOverdue(b.dueDate)).length;
+  const loansSummary = () => {
+    if (!shown) return undefined;
+    const onLoan = t("circulation.onLoan", { count });
+    return overdue > 0 ? `${onLoan} · ${t("circulation.overdueCount", { count: overdue })}` : onLoan;
+  };
 
   return (
     <div className="space-y-6 sm:space-y-8">
       <PageHeader
         icon="inbox"
-        eyebrow="Circulation"
-        title="Borrowing"
-        description="Requests waiting on approval, and everything currently out on loan."
+        eyebrow={t("circulation.eyebrow")}
+        title={t("circulation.title")}
+        description={t("circulation.subtitle")}
         actions={
-          <Button variant="primary" icon="arrowRight" onClick={() => setIsCheckoutModalOpen(true)}>
-            Check out a book
+          <Button variant="primary" icon="arrowRight" onClick={() => setCheckingOut(true)}>
+            {t("circulation.checkOut")}
           </Button>
         }
       />
 
-      <ApprovalSection onRefetchActive={() => refetch()} />
+      <RequestQueue onDecided={() => refetch()} />
 
       <Card>
         <CardHeader
-          title="Active borrows"
-          description={
-            overdueCount > 0
-              ? `${filteredBorrows.length} on loan · ${overdueCount} overdue`
-              : `${filteredBorrows.length} on loan`
-          }
+          title={t("circulation.loansTitle")}
+          description={loansSummary()}
           actions={
             <SearchInput
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              onClear={() => setSearchTerm("")}
-              placeholder="Search books or members"
-              wrapperClassName="sm:w-72"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onClear={clear}
+              placeholder={t("circulation.search")}
+              wrapperClassName="sm:w-80"
             />
           }
         />
-        {renderContent()}
+        {table()}
       </Card>
 
-      {/* Return Modal */}
       <Modal
-        isOpen={isReturnModalOpen}
-        title="Return Book"
-        message={`Are you sure you want to mark "${selectedBorrow?.book.title}" as returned by ${selectedBorrow?.user.firstName} ${selectedBorrow?.user.lastName}?`}
-        confirmText={returnLoading ? "Processing..." : "Return Book"}
-        cancelText="Cancel"
+        isOpen={!!returning}
+        title={t("circulation.returnTitle")}
+        message={returning ? t("circulation.returnBody", { title: returning.book.title, name: fullName(returning.user) }) : undefined}
+        confirmText={returnLoading ? t("circulation.saving") : t("circulation.markReturned")}
+        cancelText={t("circulation.cancel")}
         onConfirm={confirmReturn}
-        onCancel={() => setIsReturnModalOpen(false)}
-        type="warning"
+        onCancel={() => setReturning(null)}
+        confirmDisabled={returnLoading}
+        type="confirm"
+        showToast={false}
       />
 
-      {/* Extend Due Date Modal */}
       <Modal
-        isOpen={isExtendModalOpen}
-        title="Extend Due Date"
-        confirmText={extendLoading ? "Saving..." : "Extend"}
-        cancelText="Cancel"
+        isOpen={!!extending}
+        title={t("circulation.extendTitle")}
+        confirmText={extendLoading ? t("circulation.saving") : t("circulation.extend")}
+        cancelText={t("circulation.cancel")}
         onConfirm={confirmExtend}
-        onCancel={() => setIsExtendModalOpen(false)}
+        onCancel={() => setExtending(null)}
+        confirmDisabled={extendLoading}
         type="form"
         showToast={false}
       >
-        {selectedBorrow && (
+        {extending && (
           <div className="space-y-4">
             <p className="text-sm text-gray-600 dark:text-gray-300">
-              Extend <span className="font-medium">{selectedBorrow.book.title}</span> for{" "}
-              <span className="font-medium">{selectedBorrow.user.firstName} {selectedBorrow.user.lastName}</span>
-              {" "}— currently due {formatDate(selectedBorrow.dueDate)}
-              {isOverdue(selectedBorrow.dueDate) && ` (${daysOverdue(selectedBorrow.dueDate)}d overdue)`}.
+              {t("circulation.extendBody", { title: extending.book.title, name: fullName(extending.user), date: day(extending.dueDate) })}
+              {isPast(extending.dueDate) && daysPast(extending.dueDate) > 0 && (
+                <span className="text-red-600 dark:text-red-400"> {t("circulation.late", { count: daysPast(extending.dueDate) })}.</span>
+              )}
             </p>
             <div>
-              <p className="mb-1.5 text-[0.8125rem] font-medium text-gray-700 dark:text-gray-300">
-                Extend by
-              </p>
+              <p className={fieldLabel}>{t("circulation.extendBy")}</p>
               <Segmented
                 value={String(extendDays)}
                 onChange={(v) => setExtendDays(Number(v))}
-                options={withPeriod(selectedBorrow.user.loanRule?.loanDays, EXTEND_GRACE_DAYS).map((d) => ({
+                options={withPeriod(extending.user.loanRule?.loanDays, EXTEND_GRACE_DAYS).map((d) => ({
                   value: String(d),
-                  label: `+${d} days`,
+                  label: t("circulation.plusDays", { count: d }),
                 }))}
               />
             </div>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              {selectedBorrow.renewals === 0
-                ? "Not renewed yet."
-                : `Renewed ${selectedBorrow.renewals === 1 ? "once" : `${selectedBorrow.renewals} times`} so far.`}{" "}
-              This extension counts as a renewal.
-              {selectedBorrow.user.loanRule &&
-                ` ${PLURAL[selectedBorrow.user.category]} may renew ${
-                  selectedBorrow.user.loanRule.maxRenewals === 0
-                    ? "no times"
-                    : selectedBorrow.user.loanRule.maxRenewals === 1
-                    ? "once"
-                    : `${selectedBorrow.user.loanRule.maxRenewals} times`
-                } on their own.`}
+            <p className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+              {extending.renewals === 0
+                ? t("circulation.notRenewed")
+                : t("circulation.renewedSoFar", { count: extending.renewals })}{" "}
+              {t("circulation.countsAsRenewal")}
+              {extending.user.loanRule && ` ${t("circulation.selfRenewals", { count: extending.user.loanRule.maxRenewals })}`}
             </p>
             <p className="rounded-lg bg-gray-50 px-3 py-2.5 text-xs text-gray-600 dark:bg-gray-800/60 dark:text-gray-300">
-              New due date:{" "}
-              {formatDate((() => {
-                const base = isOverdue(selectedBorrow.dueDate) ? new Date() : new Date(selectedBorrow.dueDate);
-                const d = new Date(base);
-                d.setDate(d.getDate() + extendDays);
-                return d.toISOString();
-              })())}
+              {t("circulation.newDue", { date: day(extendedDue(extending.dueDate, extendDays)) })}
             </p>
           </div>
         )}
       </Modal>
 
-      {/* Front-desk Checkout Modal */}
-      <Modal
-        isOpen={isCheckoutModalOpen}
-        title="Check Out Book"
-        confirmText={checkoutLoading ? "Checking out..." : "Check Out"}
-        cancelText="Cancel"
-        onConfirm={confirmCheckout}
-        onCancel={resetCheckout}
-        confirmDisabled={memberAtLimit}
-        type="form"
-        showToast={false}
-        size="lg"
-      >
-        <div className="space-y-5">
-          {/* Step 1 — member. A chosen member collapses to a summary card so
-              the modal reads as a filled-in form, not two live search boxes. */}
-          <div>
-            <p className="mb-1.5 text-[0.8125rem] font-medium text-gray-700 dark:text-gray-300">
-              Member
-            </p>
-            {selectedMember ? (
-              <div className="flex flex-col gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3.5 py-3 dark:border-gray-700 dark:bg-gray-800/60 sm:flex-row sm:items-center sm:justify-between">
-                {/* The photo lets the desk check it is the right person. */}
-                <div className="flex min-w-0 items-center gap-3">
-                <Avatar
-                  src={selectedMember.profilePicture}
-                  firstName={selectedMember.firstName}
-                  lastName={selectedMember.lastName}
-                  size="lg"
-                  className="shrink-0"
-                />
-                <div className="min-w-0">
-                  <p className="break-words text-sm font-medium text-gray-900 dark:text-white">
-                    {selectedMember.firstName} {selectedMember.lastName}
-                  </p>
-                  <p className="break-all text-xs text-gray-500 dark:text-gray-400">
-                    {[selectedMember.matricule, selectedMember.email].filter(Boolean).join(" · ")}
-                  </p>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {memberRule && (
-                        <Tag tone={memberAtLimit ? "danger" : "neutral"} size="sm" icon="books">
-                          {selectedMember.heldLoanCount} of {books(memberRule.maxLoans)}
-                        </Tag>
-                      )}
-                      {selectedMember.overdueBorrowCount > 0 && (
-                        <Tag tone="danger" size="sm" icon="clock">
-                          {selectedMember.overdueBorrowCount} overdue
-                        </Tag>
-                      )}
-                      {owed > 0 && (
-                        <Tag tone="warning" size="sm" icon="coins">
-                          {formatMoney(owed)} owed
-                        </Tag>
-                      )}
-                  </div>
-                </div>
-                </div>
-                <Button size="sm" onClick={() => chooseMember(null)} className="shrink-0 self-start sm:self-auto">
-                  Change
-                </Button>
-              </div>
-            ) : (
-              <>
-                <SearchInput
-                  value={memberSearch}
-                  onChange={(e) => setMemberSearch(e.target.value)}
-                  onClear={() => setMemberSearch("")}
-                  placeholder="Search by name, matricule or email"
-                />
-                {memberResults?.users?.length > 0 && (
-                  <ul className="mt-2 max-h-44 divide-y divide-gray-100 overflow-y-auto overscroll-contain rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
-                    {memberResults.users.map((u: any) => (
-                      <li key={u.id}>
-                        <button
-                          type="button"
-                          onClick={() => chooseMember(u)}
-                          className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-gray-50 dark:hover:bg-gray-800"
-                        >
-                          <Avatar src={u.profilePicture} firstName={u.firstName} lastName={u.lastName} size="sm" className="shrink-0" />
-                          <span className="min-w-0">
-                            <span className="block truncate text-sm text-gray-900 dark:text-white">
-                              {u.firstName} {u.lastName}
-                            </span>
-                            <span className="block truncate text-xs text-gray-500 dark:text-gray-400">
-                              {[u.matricule, u.email].filter(Boolean).join(" · ")}
-                            </span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
-            {selectedMember && memberRule && memberAtLimit && (
-              <Alert tone="danger" className="mt-3">
-                {memberRule.maxLoans === 0
-                  ? `${PLURAL[selectedMember.category]} may not borrow under the current loan rules (Settings → Library rules).`
-                  : `${selectedMember.firstName} already holds ${books(selectedMember.heldLoanCount)}, requests included: the most ${PLURAL[selectedMember.category].toLowerCase()} may hold. A book has to come back first.`}
-              </Alert>
-            )}
-          </div>
-
-          {/* Step 2 — title */}
-          <div>
-            <p className="mb-1.5 text-[0.8125rem] font-medium text-gray-700 dark:text-gray-300">
-              Book
-            </p>
-            {selectedBook ? (
-              <div className="flex flex-col gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3.5 py-3 dark:border-gray-700 dark:bg-gray-800/60 sm:flex-row sm:items-center sm:justify-between">
-                <p className="min-w-0 break-words text-sm font-medium text-gray-900 dark:text-white">
-                  {selectedBook.title}
-                </p>
-                <Button size="sm" onClick={() => setSelectedBook(null)} className="shrink-0 self-start sm:self-auto">
-                  Change
-                </Button>
-              </div>
-            ) : (
-              <>
-                <SearchInput
-                  value={bookSearch}
-                  onChange={(e) => setBookSearch(e.target.value)}
-                  onClear={() => setBookSearch("")}
-                  placeholder="Search by title"
-                />
-                {lendable.length > 0 && (
-                  <ul className="mt-2 max-h-44 divide-y divide-gray-100 overflow-y-auto overscroll-contain rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
-                    {lendable.map((b: any) => (
-                      <li key={b.id}>
-                        <button
-                          type="button"
-                          disabled={b.available <= 0}
-                          onClick={() => setSelectedBook(b)}
-                          className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-gray-800"
-                        >
-                          <span className="min-w-0 truncate text-sm text-gray-900 dark:text-white">
-                            {b.title}
-                          </span>
-                          <Tag tone={b.available > 0 ? "neutral" : "danger"} size="sm">
-                            {b.available > 0 ? `${b.available} free` : "None free"}
-                          </Tag>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
-          </div>
-
-          {/* Step 3 — loan period */}
-          <div>
-            <p className="mb-1.5 text-[0.8125rem] font-medium text-gray-700 dark:text-gray-300">
-              Loan period
-            </p>
-            <Segmented
-              value={String(checkoutDays)}
-              onChange={(v) => setCheckoutDays(Number(v))}
-              options={withPeriod(memberRule?.loanDays, [7, 14, 21, 30]).map((d) => ({
-                value: String(d),
-                label: `${d} days`,
-              }))}
-            />
-            {selectedMember && memberRule && (
-              <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
-                {PLURAL[selectedMember.category]} borrow for {memberRule.loanDays} days.
-              </p>
-            )}
-          </div>
-        </div>
-      </Modal>
+      {checkingOut && (
+        <CheckoutModal
+          onClose={() => setCheckingOut(false)}
+          onDone={() => refetch()}
+        />
+      )}
     </div>
   );
 };
 
-export default PendingRequests;
+// ── Desk checkout ─────────────────────────────────────────────────────────────
+
+/** Lends a book at the desk: no request, the loan starts now. */
+const CheckoutModal: React.FC<{ onClose: () => void; onDone: () => void }> = ({ onClose, onDone }) => {
+  const { t } = useTranslation();
+  const { addToast } = useToast();
+  const { finesEnabled, formatMoney } = useInstitution();
+  const [memberSearch, setMemberSearch] = useState("");
+  const [member, setMember] = useState<CheckoutMember | null>(null);
+  const [bookSearch, setBookSearch] = useState("");
+  const [book, setBook] = useState<LendableBook | null>(null);
+  const [days, setDays] = useState(14);
+
+  const rule = member?.loanRule;
+  const owed = finesEnabled ? member?.outstandingFines ?? 0 : 0;
+  // Nobody may hold more books than their category allows, the desk included.
+  const atLimit = member && rule ? member.heldLoanCount >= rule.maxLoans : false;
+
+  const chooseMember = (next: CheckoutMember | null) => {
+    setMember(next);
+    if (next?.loanRule) setDays(next.loanRule.loanDays);
+  };
+
+  const { data: memberResults } = useQuery<{ users: CheckoutMember[] }>(SEARCH_MEMBERS, {
+    variables: { search: memberSearch, take: 8 },
+    skip: memberSearch.trim().length < 2,
+    fetchPolicy: "network-only",
+  });
+  const { data: bookResults } = useQuery<{ books: LendableBook[] }>(GET_BOOKS, {
+    variables: { searchTitle: bookSearch, take: 8 },
+    skip: bookSearch.trim().length < 2,
+    fetchPolicy: "network-only",
+  });
+  // An e-book only has no copies to hand over: it is read in the app.
+  const lendable = (bookResults?.books ?? []).filter((b) => b.format !== "DIGITAL");
+  const members = memberResults?.users ?? [];
+
+  const [createBorrow, { loading }] = useMutation(CREATE_BORROW);
+
+  const confirm = async () => {
+    if (!member || !book) return;
+    const dueDate = new Date();
+    dueDate.setDate(dueDate.getDate() + days);
+    try {
+      await createBorrow({
+        variables: { input: { userId: member.id, bookId: book.id, dueDate: dueDate.toISOString() } },
+      });
+    } catch (e) {
+      addToast(t("circulation.checkOutFailed", { message: (e as Error).message }), "error");
+      throw e;
+    }
+    addToast(t("circulation.lentTo", { title: book.title, name: fullName(member) }), "success");
+    onDone();
+  };
+
+  const listClass =
+    "mt-2 max-h-44 divide-y divide-gray-100 overflow-y-auto overscroll-contain rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700";
+  const chosenClass =
+    "flex flex-col gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3.5 py-3 dark:border-gray-700 dark:bg-gray-800/60 sm:flex-row sm:items-center sm:justify-between";
+
+  return (
+    <Modal
+      isOpen
+      title={t("circulation.checkOutTitle")}
+      confirmText={loading ? t("circulation.checkingOut") : t("circulation.checkOutConfirm")}
+      cancelText={t("circulation.cancel")}
+      onConfirm={confirm}
+      onCancel={onClose}
+      confirmDisabled={!member || !book || atLimit || loading}
+      type="form"
+      showToast={false}
+      size="lg"
+    >
+      <div className="space-y-5">
+        {/* Step 1 — member. A chosen member collapses to a summary so the
+            dialog reads as a filled-in form, not two live search boxes. */}
+        <div>
+          <p className={fieldLabel}>{t("circulation.member")}</p>
+          {member ? (
+            <div className={chosenClass}>
+              {/* The photo lets the desk check it is the right person. */}
+              <div className="flex min-w-0 items-center gap-3">
+                <Avatar
+                  src={member.profilePicture}
+                  firstName={member.firstName}
+                  lastName={member.lastName}
+                  size="lg"
+                  className="shrink-0"
+                />
+                <div className="min-w-0">
+                  <p className="break-words text-sm font-medium text-gray-900 dark:text-white">{fullName(member)}</p>
+                  <p className="break-all text-xs text-gray-500 dark:text-gray-400">
+                    {[member.matricule, member.email].filter(Boolean).join(" · ")}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    <Tag tone="neutral" size="sm">{categoryLabel(t, member.category)}</Tag>
+                    {rule && (
+                      <Tag tone={atLimit ? "danger" : "neutral"} size="sm" icon="books">
+                        {t("circulation.holds", { held: member.heldLoanCount, count: rule.maxLoans })}
+                      </Tag>
+                    )}
+                    {member.overdueBorrowCount > 0 && (
+                      <Tag tone="danger" size="sm" icon="clock">
+                        {t("circulation.overdueCount", { count: member.overdueBorrowCount })}
+                      </Tag>
+                    )}
+                    {owed > 0 && (
+                      <Tag tone="warning" size="sm" icon="coins">
+                        {t("circulation.owed", { amount: formatMoney(owed) })}
+                      </Tag>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <Button size="sm" onClick={() => chooseMember(null)} className="shrink-0 self-start sm:self-auto">
+                {t("circulation.change")}
+              </Button>
+            </div>
+          ) : (
+            <>
+              <SearchInput
+                value={memberSearch}
+                onChange={(e) => setMemberSearch(e.target.value)}
+                onClear={() => setMemberSearch("")}
+                placeholder={t("circulation.memberSearch")}
+              />
+              {members.length > 0 && (
+                <ul className={listClass}>
+                  {members.map((u) => (
+                    <li key={u.id}>
+                      <button
+                        type="button"
+                        onClick={() => chooseMember(u)}
+                        className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-gray-50 dark:hover:bg-gray-800"
+                      >
+                        <Avatar src={u.profilePicture} firstName={u.firstName} lastName={u.lastName} size="sm" className="shrink-0" />
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm text-gray-900 dark:text-white">{fullName(u)}</span>
+                          <span className="block truncate text-xs text-gray-500 dark:text-gray-400">
+                            {[u.matricule, u.email].filter(Boolean).join(" · ")}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+          {member && rule && atLimit && (
+            <Alert tone="danger" className="mt-3">
+              {rule.maxLoans === 0
+                ? t("circulation.notAllowed")
+                : t("circulation.atLimit", { name: member.firstName, count: member.heldLoanCount })}
+            </Alert>
+          )}
+        </div>
+
+        {/* Step 2 — the book */}
+        <div>
+          <p className={fieldLabel}>{t("circulation.book")}</p>
+          {book ? (
+            <div className={chosenClass}>
+              <p className="min-w-0 break-words text-sm font-medium text-gray-900 dark:text-white">{book.title}</p>
+              <Button size="sm" onClick={() => setBook(null)} className="shrink-0 self-start sm:self-auto">
+                {t("circulation.change")}
+              </Button>
+            </div>
+          ) : (
+            <>
+              <SearchInput
+                value={bookSearch}
+                onChange={(e) => setBookSearch(e.target.value)}
+                onClear={() => setBookSearch("")}
+                placeholder={t("circulation.bookSearch")}
+              />
+              {lendable.length > 0 && (
+                <ul className={listClass}>
+                  {lendable.map((b) => (
+                    <li key={b.id}>
+                      <button
+                        type="button"
+                        disabled={b.available <= 0}
+                        onClick={() => setBook(b)}
+                        className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-gray-800"
+                      >
+                        <span className="min-w-0 truncate text-sm text-gray-900 dark:text-white">{b.title}</span>
+                        <Tag tone={b.available > 0 ? "neutral" : "danger"} size="sm">
+                          {b.available > 0 ? t("circulation.free", { count: b.available }) : t("circulation.noneFree")}
+                        </Tag>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Step 3 — how long */}
+        <div>
+          <p className={fieldLabel}>{t("circulation.period")}</p>
+          <Segmented
+            value={String(days)}
+            onChange={(v) => setDays(Number(v))}
+            options={withPeriod(rule?.loanDays, CHECKOUT_DAYS).map((d) => ({
+              value: String(d),
+              label: t("circulation.days", { count: d }),
+            }))}
+          />
+          {member && rule && (
+            <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+              {t("circulation.periodHint", { count: rule.loanDays })}
+            </p>
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+};
+
+export default Circulation;

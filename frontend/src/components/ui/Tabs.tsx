@@ -8,6 +8,8 @@ export interface TabItem {
   icon?: IconName;
   /** Count shown after the label — pending requests, unpaid fines. */
   count?: number;
+  /** "attention": the count is work waiting for someone, shown in amber. */
+  tone?: "attention";
 }
 
 export interface TabsProps {
@@ -128,9 +130,11 @@ const Tabs: React.FC<TabsProps> = ({
                 <span
                   className={cn(
                     "rounded-md px-1.5 py-px text-2xs font-semibold tabular-nums",
-                    isActive
-                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200"
-                      : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400"
+                    tab.tone === "attention"
+                      ? "bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200"
+                      : isActive
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200"
+                        : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400"
                   )}
                 >
                   {tab.count > 99 ? "99+" : tab.count}

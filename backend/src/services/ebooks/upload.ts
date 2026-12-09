@@ -20,6 +20,9 @@ import multer from "multer";
 import { tokenFromRequest, verifySessionToken } from "../../auth.js";
 import { config } from "../../config.js";
 import { auditContext, type Db } from "../../db.js";
+import { isStaff } from "../../graphql/context.js";
+import type { ChangeSet } from "../live.js";
+import { accountRole } from "../session.js";
 import { deleteFile, saveFile } from "../storage/files.js";
 import { inspectPdf, looksLikePdf, PdfRejected } from "./pdf.js";
 
@@ -36,10 +39,9 @@ function staffOnly(db: Db) {
   return async (req: Request, res: Response, next: NextFunction) => {
     const viewer = verifySessionToken(tokenFromRequest(req));
     if (!viewer) return fail(res, 401, "Sign in again to upload files.");
-    const user = await db.user.findUnique({ where: { id: viewer.userId }, select: { role: true, deletedAt: true } });
-    if (!user || user.deletedAt || (user.role !== "LIBRARIAN" && user.role !== "ADMIN")) {
-      return fail(res, 403, "Only library staff can add e-books.");
-    }
+    const role = await accountRole(db, viewer.userId);
+    if (!role) return fail(res, 401, "Sign in again to upload files.");
+    if (!isStaff(role)) return fail(res, 403, "Only library staff can add e-books.");
     res.locals.userId = viewer.userId;
     next();
   };
@@ -70,7 +72,10 @@ export function ebookUploads(db: Db): Router {
   router.post("/ebooks/:bookId", staffOnly(db), upload.single("file"), async (req: Request, res: Response, next) => {
     const temp = req.file?.path;
     try {
-      await auditContext.run({ userId: res.locals.userId as string }, async () => {
+      // Multer's streams lose the request's async context: carry it back in,
+      // with the request's live-update changes (see requestScope in index.ts).
+      const changes = res.locals.changes as ChangeSet | undefined;
+      await auditContext.run({ userId: res.locals.userId as string, changes }, async () => {
         if (!req.file || !temp) return fail(res, 400, "Choose a file to upload.");
         const book = await db.book.findUnique({ where: { id: req.params.bookId ?? "" } });
         if (!book || book.deletedAt) return fail(res, 404, "Book not found.");

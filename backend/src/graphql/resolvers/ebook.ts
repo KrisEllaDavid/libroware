@@ -4,15 +4,37 @@
  * POST /uploads/ebooks/<book id> (services/ebooks/upload.ts).
  */
 
-import type { Book, EbookFile, ReadingProgress, StoredFile } from "@prisma/client";
+import type { Book, EbookFile, Prisma, ReadingProgress, StoredFile, User } from "@prisma/client";
 import { refusal, signLink, stampedCopy } from "../../services/ebooks/access.js";
 import { deleteFile } from "../../services/storage/files.js";
-import { type Ctx, forbidden, isStaff, requireStaff, requireUser, userError } from "../context.js";
+import { type Ctx, type Page, forbidden, isStaff, page, requireStaff, requireUser, userError } from "../context.js";
 
 type Entry = EbookFile & { book?: Book; file?: StoredFile };
 
 /** Books whose e-book members may open. */
 const readableBook = { deletedAt: null, format: { not: "PHYSICAL" } } as const;
+
+/**
+ * Reading history's search: every word must match the title, the volume's
+ * name, or the reader's name, email or matricule.
+ */
+function readingWhere(search: string | null | undefined): Prisma.ReadingProgressWhereInput {
+  const words = search?.trim() ? search.trim().split(/\s+/).slice(0, 4) : [];
+  const like = (word: string) => ({ contains: word, mode: "insensitive" as const });
+  if (words.length === 0) return {};
+  return {
+    AND: words.map((word) => ({
+      OR: [
+        { ebookFile: { book: { title: like(word) } } },
+        { ebookFile: { label: like(word) } },
+        { user: { firstName: like(word) } },
+        { user: { lastName: like(word) } },
+        { user: { email: like(word) } },
+        { user: { matricule: like(word) } },
+      ],
+    })),
+  };
+}
 const MAX_BOOKMARKS = 200;
 
 /** A file the signed-in person may read: staff see every file, members those of readable books. */
@@ -36,6 +58,21 @@ function checkPosition(entry: Entry, position: string): string {
 export const ebookResolvers = {
   Query: {
     ebookFile: (_: unknown, { id }: { id: string }, ctx: Ctx) => readableEntry(ctx, id),
+
+    readingHistory: (_: unknown, args: Page & { search?: string | null }, ctx: Ctx) => {
+      requireStaff(ctx);
+      return ctx.prisma.readingProgress.findMany({
+        where: readingWhere(args.search),
+        orderBy: [{ updatedAt: "desc" }, { userId: "asc" }, { ebookFileId: "asc" }],
+        ...page(args, 25),
+        include: { user: true, ebookFile: { include: { book: true } } },
+      });
+    },
+
+    readingHistoryCount: (_: unknown, { search }: { search?: string | null }, ctx: Ctx) => {
+      requireStaff(ctx);
+      return ctx.prisma.readingProgress.count({ where: readingWhere(search) });
+    },
 
     continueReading: (_: unknown, { take }: { take?: number | null }, ctx: Ctx) => {
       const { userId } = requireUser(ctx);
@@ -144,5 +181,8 @@ export const ebookResolvers = {
   ReadingProgress: {
     ebookFile: (parent: ReadingProgress & { ebookFile?: EbookFile }, _: unknown, ctx: Ctx) =>
       parent.ebookFile ?? ctx.prisma.ebookFile.findUnique({ where: { id: parent.ebookFileId } }),
+    // Progress reaches only its reader and staff, so the reader may be shown.
+    user: (parent: ReadingProgress & { user?: User }, _: unknown, ctx: Ctx) =>
+      parent.user ?? ctx.prisma.user.findUnique({ where: { id: parent.userId } }),
   },
 };

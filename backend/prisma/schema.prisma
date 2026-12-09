@@ -418,9 +418,12 @@ model ReadingProgress {
   position    String
   /// How far through, from 0 to 1.
   fraction    Float
+  /// When the reader first opened the file (reading history).
+  startedAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   @@id([userId, ebookFileId])
+  @@index([updatedAt])
   @@index([userId, updatedAt])
 }
 
