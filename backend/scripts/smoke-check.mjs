@@ -23,6 +23,8 @@ import "dotenv/config";
 import { createServer } from "node:http";
 import { inflateSync } from "node:zlib";
 import { PrismaClient } from "@prisma/client";
+import { XMLValidator } from "fast-xml-parser";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import sharp from "sharp";
 
@@ -145,6 +147,65 @@ async function makePdf(pages, locked = false) {
   for (let i = 1; i <= pages; i++) pdf.addPage([400, 600]).drawText(`Smoke page ${i}`, { x: 40, y: 540, size: 18, font });
   if (locked) pdf.context.trailerInfo.Encrypt = pdf.context.register(pdf.context.obj({ Filter: "Standard", V: 1, R: 2 }));
   return Buffer.from(await pdf.save());
+}
+
+/**
+ * A small EPUB 3: a contents page and two chapters, one under a percent-encoded
+ * accented name, and a picture. `encryption` lists a chapter as encrypted with
+ * that algorithm; `fixed` makes it a fixed-layout book; `container: false`
+ * leaves out META-INF/container.xml.
+ */
+async function makeEpub({ encryption, fixed = false, container = true } = {}) {
+  const chapter = (title) =>
+    strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>${title}</title></head>` +
+        `<body class="c"><h1>${title}</h1><p>Il était une fois, au bord du fleuve.</p></body></html>`,
+    );
+  const picture = await sharp({ create: { width: 2, height: 2, channels: 3, background: "#ffffff" } }).png().toBuffer();
+  const files = {
+    mimetype: [strToU8("application/epub+zip"), { level: 0 }],
+    "OEBPS/content.opf": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">` +
+        `<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">smoke-${stamp}</dc:identifier><dc:title>Smoke</dc:title><dc:language>fr</dc:language>` +
+        (fixed ? `<meta property="rendition:layout">pre-paginated</meta>` : "") +
+        `</metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>` +
+        `<item id="c1" href="Text/chap%C3%A9-1.xhtml" media-type="application/xhtml+xml"/>` +
+        `<item id="c2" href="Text/chap2.xhtml" media-type="application/xhtml+xml"/>` +
+        `<item id="pic" href="Images/pic.png" media-type="image/png"/></manifest>` +
+        `<spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>`,
+    ),
+    "OEBPS/nav.xhtml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head>` +
+        `<body><nav epub:type="toc"><ol><li><a href="Text/chap%C3%A9-1.xhtml">Un</a></li><li><a href="Text/chap2.xhtml">Deux</a></li></ol></nav></body></html>`,
+    ),
+    "OEBPS/Text/chapé-1.xhtml": chapter("Un"),
+    "OEBPS/Text/chap2.xhtml": chapter("Deux"),
+    "OEBPS/Images/pic.png": [picture, { level: 0 }],
+  };
+  if (container) {
+    files["META-INF/container.xml"] = strToU8(
+      `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">` +
+        `<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+    );
+  }
+  if (encryption) {
+    files["META-INF/encryption.xml"] = strToU8(
+      `<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">` +
+        `<enc:EncryptedData><enc:EncryptionMethod Algorithm="${encryption}"/>` +
+        `<enc:CipherData><enc:CipherReference URI="OEBPS/Text/chap2.xhtml"/></enc:CipherData></enc:EncryptedData></encryption>`,
+    );
+  }
+  return Buffer.from(zipSync(files));
+}
+
+/** A ZIP's entries, by name, read as fflate reads them (names fixed up as the server does). */
+function unzipEpub(bytes) {
+  const out = {};
+  for (const [name, data] of Object.entries(unzipSync(new Uint8Array(bytes)))) {
+    const utf8 = Buffer.from(name, "latin1").toString("utf8");
+    out[/[\u0080-ÿ]/.test(name) && !utf8.includes("�") ? utf8 : name] = data;
+  }
+  return out;
 }
 
 /** Whether any content stream of the PDF draws `text` (as pdf-lib writes it: hex, deflated). */
@@ -737,6 +798,115 @@ async function main() {
       mark.data?.addBookmark.label === "Chapter 2" && stolen.data?.removeBookmark === false && marks?.length === 1 && unmarked.data?.removeBookmark === true,
       JSON.stringify({ mark, stolen, marks, unmarked }),
     );
+
+    // ── EPUB: checked by its package, stamped per chapter, placed by CFI ──
+    {
+      const removeFile = (id) => gql(`mutation R($id: ID!) { removeEbookFile(id: $id) { id } }`, { id }, lib.token);
+      const notEpub = await upload(digital?.id, Buffer.from(zipSync({ "hello.txt": strToU8("not a book") })), lib.token, "book.epub");
+      const drm = await upload(digital?.id, await makeEpub({ encryption: "http://www.w3.org/2001/04/xmlenc#aes128-cbc" }), lib.token, "drm.epub");
+      const broken = await upload(digital?.id, await makeEpub({ container: false }), lib.token, "broken.epub");
+      check(
+        "a ZIP that is not an EPUB, a DRM-locked EPUB, or one with no container is refused",
+        notEpub.status === 415 && drm.status === 422 && /DRM/.test(drm.body?.error ?? "") && broken.status === 422,
+        JSON.stringify({ notEpub, drm, broken }),
+      );
+      const fonts = await upload(digital?.id, await makeEpub({ encryption: "http://www.idpf.org/2008/embedding" }), lib.token, "fonts.epub");
+      check("an EPUB whose only encryption is font obfuscation is taken", fonts.status === 201 && fonts.body?.format === "EPUB", JSON.stringify(fonts));
+      if (fonts.body?.id) await removeFile(fonts.body.id);
+
+      const epubBytes = await makeEpub();
+      const epubUp = await upload(digital?.id, epubBytes, lib.token, "Le Été.epub", "Volume 2");
+      const listed = (await gql(`query B($id: ID!) { book(id: $id) { ${bookFields} } }`, { id: digital?.id }, lib.token)).data?.book?.ebooks ?? [];
+      const epubEntry = listed.find((e) => e.id === epubUp.body?.id);
+      check(
+        "an uploaded EPUB is listed as one, with no page count",
+        epubUp.status === 201 && epubUp.body.format === "EPUB" && epubUp.body.pageCount === null &&
+          epubEntry?.format === "EPUB" && epubEntry.pageCount === null && epubEntry.label === "Volume 2" && epubEntry.size === epubBytes.length,
+        JSON.stringify({ epubUp, listed }),
+      );
+
+      await setBook({ watermark: true });
+      const epubLink = (await open(s1.token, false, epubEntry?.id)).data?.openEbook.url;
+      const epubRes = epubLink ? await fetch(origin + epubLink) : null;
+      const stamped = epubRes?.ok ? Buffer.from(await epubRes.arrayBuffer()) : Buffer.alloc(0);
+      let copy = {};
+      try {
+        copy = unzipEpub(stamped);
+      } catch {
+        // Reported below.
+      }
+      const chapterText = (name) => (copy[name] ? strFromU8(copy[name]) : "");
+      const first = chapterText("OEBPS/Text/chapé-1.xhtml");
+      const second = chapterText("OEBPS/Text/chap2.xhtml");
+      const stampCount = (text) => text.split('class="libroware-copy"').length - 1;
+      const sourceFiles = unzipEpub(epubBytes);
+      check(
+        "a member reads their own stamped EPUB: each chapter opens and ends with their name and ID number",
+        epubRes?.status === 200 && epubRes.headers.get("content-type") === "application/epub+zip" &&
+          stampCount(first) === 2 && stampCount(second) === 2 && first.includes(`SMK1-${stamp}`) && first.includes("Smoke M1") &&
+          XMLValidator.validate(first) === true && XMLValidator.validate(second) === true &&
+          !chapterText("OEBPS/nav.xhtml").includes("libroware-copy") &&
+          Buffer.from(copy["OEBPS/Images/pic.png"] ?? []).equals(Buffer.from(sourceFiles["OEBPS/Images/pic.png"])),
+        JSON.stringify({ status: epubRes?.status, type: epubRes?.headers.get("content-type"), names: Object.keys(copy), first: first.slice(0, 600) }),
+      );
+      check(
+        "...and is still an EPUB: \"mimetype\" first and uncompressed",
+        stamped.length > 64 && stamped.readUInt32LE(0) === 0x04034b50 && stamped.readUInt16LE(8) === 0 &&
+          stamped.toString("latin1", 30, 38) === "mimetype" &&
+          stamped.toString("latin1", 38 + stamped.readUInt16LE(28), 58 + stamped.readUInt16LE(28)) === "application/epub+zip",
+        stamped.subarray(0, 64).toString("latin1"),
+      );
+      const theirEpubLink = (await open(s2.token, false, epubEntry?.id)).data?.openEbook.url;
+      const theirCopy = theirEpubLink ? unzipEpub(Buffer.from(await (await fetch(origin + theirEpubLink)).arrayBuffer())) : {};
+      const theirChapter = theirCopy["OEBPS/Text/chap2.xhtml"] ? strFromU8(theirCopy["OEBPS/Text/chap2.xhtml"]) : "";
+      check("another member's EPUB carries their name instead", theirChapter.includes(m2.email) && !theirChapter.includes(`SMK1-${stamp}`), theirChapter.slice(0, 600));
+
+      const epubDl = (await open(s1.token, true, epubEntry?.id)).data?.openEbook.url;
+      const epubDlRes = epubDl ? await fetch(origin + epubDl) : null;
+      const epubDlBytes = epubDlRes?.ok ? Buffer.from(await epubDlRes.arrayBuffer()) : Buffer.alloc(0);
+      check(
+        "a downloaded EPUB is the reader's stamped copy, named .epub",
+        epubDlRes?.status === 200 && epubDlBytes.equals(stamped) &&
+          /^attachment; filename="Smoke E-book \d+ - Volume 2\.epub"/.test(epubDlRes.headers.get("content-disposition") ?? ""),
+        JSON.stringify({ status: epubDlRes?.status, disposition: epubDlRes?.headers.get("content-disposition") }),
+      );
+
+      const fixedUp = await upload(digital?.id, await makeEpub({ fixed: true }), lib.token, "fixed.epub");
+      const fixedLink = fixedUp.body?.id ? (await open(s1.token, false, fixedUp.body.id)).data?.openEbook.url : null;
+      const fixedCopy = fixedLink ? unzipEpub(Buffer.from(await (await fetch(origin + fixedLink)).arrayBuffer())) : {};
+      const fixedChapter = fixedCopy["OEBPS/Text/chap2.xhtml"] ? strFromU8(fixedCopy["OEBPS/Text/chap2.xhtml"]) : "";
+      check(
+        "a fixed-layout EPUB is stamped once, at the foot of each page",
+        stampCount(fixedChapter) === 1 && /position:absolute;[^"]*bottom:/.test(fixedChapter),
+        fixedChapter.slice(0, 800),
+      );
+      if (fixedUp.body?.id) await removeFile(fixedUp.body.id);
+
+      const place = (position, token = s1.token) =>
+        gql(
+          `mutation P($id: ID!, $p: String!, $f: Float!) { saveReadingProgress(ebookFileId: $id, position: $p, fraction: $f) { position fraction } }`,
+          { id: epubEntry?.id, p: position, f: 0.3 },
+          token,
+        );
+      const cfi = "epubcfi(/6/4!/4/2/1:12)";
+      const atCfi = await place(cfi);
+      const asPage = await place("2");
+      const junk = await place("epubcfi(/6/4!/4/2/1:12");
+      const epubMark = await gql(
+        `mutation B($id: ID!, $p: String!) { addBookmark(ebookFileId: $id, position: $p, label: "Deux") { position } }`,
+        { id: epubEntry?.id, p: cfi },
+        s1.token,
+      );
+      check(
+        "a place in an EPUB is a CFI: saved and bookmarked as one; a page number or a broken CFI is refused",
+        atCfi.data?.saveReadingProgress.position === cfi && code(asPage) === "BAD_USER_INPUT" && code(junk) === "BAD_USER_INPUT" &&
+          epubMark.data?.addBookmark.position === cfi,
+        JSON.stringify({ atCfi, asPage: code(asPage), junk: code(junk), epubMark }),
+      );
+
+      await setBook({ watermark: false });
+      if (epubEntry) await removeFile(epubEntry.id);
+    }
 
     const toPrint = await setBook({ format: "PHYSICAL", quantity: 1 });
     check("a book with e-book files cannot become print only", code(toPrint) === "BAD_USER_INPUT", JSON.stringify(toPrint));

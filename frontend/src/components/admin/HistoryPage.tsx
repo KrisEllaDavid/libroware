@@ -76,7 +76,7 @@ const READING_HISTORY = gql`
       startedAt
       updatedAt
       user { id firstName lastName email matricule }
-      ebookFile { id label pageCount book { id title authors { name } } }
+      ebookFile { id format label pageCount book { id title authors { name } } }
     }
     readingHistoryCount(search: $search)
   }
@@ -102,6 +102,7 @@ type Reading = {
   user: Person;
   ebookFile: {
     id: string;
+    format: "PDF" | "EPUB";
     label: string | null;
     pageCount: number | null;
     book: { id: string; title: string; authors: { name: string }[] };
@@ -359,12 +360,14 @@ const ReadingHistory: React.FC = () => {
   useKeepPageInRange(shown?.readingHistoryCount, PAGE_SIZE, page, setPage);
 
   const progress = (row: Reading, className = "") => {
-    const pages = row.ebookFile.pageCount;
+    // An EPUB has no pages to name, only how far through.
     return (
       <div className={className}>
         <div className="flex items-baseline justify-between gap-3 text-xs">
           <span className="text-gray-600 dark:text-gray-300">
-            {pages ? t("ebooks.pageOf", { page: row.position, total: pages }) : row.position}
+            {row.ebookFile.format === "EPUB"
+              ? "EPUB"
+              : t("ebooks.pageOf", { page: row.position, total: row.ebookFile.pageCount ?? "?" })}
           </span>
           <span className="tabular-nums text-gray-500 dark:text-gray-400">{percent.format(row.fraction)}</span>
         </div>

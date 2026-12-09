@@ -5,7 +5,7 @@
  */
 
 import type { Book, EbookFile, Prisma, ReadingProgress, StoredFile, User } from "@prisma/client";
-import { refusal, signLink, stampedCopy } from "../../services/ebooks/access.js";
+import { canStamp, refusal, signLink, stampedCopy } from "../../services/ebooks/access.js";
 import { deleteFile } from "../../services/storage/files.js";
 import { type Ctx, type Page, forbidden, isStaff, page, requireStaff, requireUser, userError } from "../context.js";
 
@@ -46,8 +46,16 @@ async function readableEntry(ctx: Ctx, id: string) {
   return entry;
 }
 
-/** A position in a PDF is a page number within the file. */
+/** A place in an EPUB (EPUB 3 Canonical Fragment Identifier), e.g. "epubcfi(/6/4[ch01]!/4/2/1:0)". */
+const CFI = /^epubcfi\(\/\d[^\u0000-\u001f]*\)$/;
+
+/** A position in a PDF is a page number within the file; in an EPUB, a CFI. */
 function checkPosition(entry: Entry, position: string): string {
+  if (entry.format === "EPUB") {
+    const cfi = position.trim();
+    if (cfi.length > 1000 || !CFI.test(cfi)) throw userError("That place is not in this book");
+    return cfi;
+  }
   const page = Number(position);
   if (!Number.isInteger(page) || page < 1 || (entry.pageCount != null && page > entry.pageCount)) {
     throw userError("That page is not in this book");
@@ -94,7 +102,7 @@ export const ebookResolvers = {
       const refused = refusal(entry.book, user, download === true);
       if (refused || !user) throw download ? forbidden(refused ?? undefined) : userError(refused ?? "Not allowed");
       // The reader's stamped copy is made now, so the first page does not wait for it.
-      if (entry.book.watermark && entry.file.mime === "application/pdf") await stampedCopy(ctx.prisma, entry.file, user);
+      if (entry.book.watermark && canStamp(entry.file.mime)) await stampedCopy(ctx.prisma, entry.file, user);
       return signLink(user.id, entry.fileId, download === true);
     },
 

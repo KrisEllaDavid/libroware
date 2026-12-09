@@ -39,7 +39,11 @@ const ContinueReading: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold text-gray-900 dark:text-white">{book.title}</p>
                   <p className="truncate text-xs text-gray-500 dark:text-gray-400">
-                    {[file.label, t("ebooks.pageOf", { page: item.position, total: file.pageCount ?? "?" })]
+                    {[
+                      file.label,
+                      // An EPUB has no pages to name: the bar below says how far.
+                      file.format === "EPUB" ? null : t("ebooks.pageOf", { page: item.position, total: file.pageCount ?? "?" }),
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </p>

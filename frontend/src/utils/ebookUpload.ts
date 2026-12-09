@@ -5,7 +5,9 @@ export const MAX_EBOOK_BYTES = 200 * 1024 * 1024;
 
 export interface UploadedEbook {
   id: string;
-  pageCount: number;
+  format: "PDF" | "EPUB";
+  /** PDFs only. */
+  pageCount: number | null;
   size: number;
 }
 
@@ -25,7 +27,7 @@ function uploadUrl(bookId: string): string {
 }
 
 /**
- * Sends one PDF to a book. XMLHttpRequest rather than fetch, because fetch
+ * Sends one PDF or EPUB to a book. XMLHttpRequest rather than fetch, because fetch
  * still reports no progress for a request body, and a 150 MB scan over Wi-Fi
  * needs a bar that moves.
  */

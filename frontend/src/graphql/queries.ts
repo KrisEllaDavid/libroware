@@ -580,6 +580,7 @@ export const CONTINUE_READING = gql`
       updatedAt
       ebookFile {
         id
+        format
         label
         pageCount
         book {

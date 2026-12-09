@@ -23,6 +23,7 @@ import { config } from "../../config.js";
 import type { Db } from "../../db.js";
 import { getInstitution } from "../institution.js";
 import { driverFor } from "../storage/drivers.js";
+import { EPUB_MIME, stampEpub } from "./epub.js";
 import { type Stamp, stampPdf } from "./pdf.js";
 
 /** A reading link lasts a sitting; a download link only long enough to start. */
@@ -80,6 +81,14 @@ export async function stampFor(db: Db, user: User): Promise<Stamp> {
   };
 }
 
+/** The formats a reader's copy can be made of, by stored type, and the copy's extension. */
+const STAMPERS: Record<string, { stamp: (bytes: Buffer, stamp: Stamp) => Promise<Uint8Array>; ext: string }> = {
+  "application/pdf": { stamp: stampPdf, ext: "pdf" },
+  [EPUB_MIME]: { stamp: stampEpub, ext: "epub" },
+};
+
+export const canStamp = (mime: string): boolean => mime in STAMPERS;
+
 const CACHE = path.join(config.storageRoot, "cache", "stamped");
 const DAY = 86_400_000;
 const inflight = new Map<string, Promise<void>>();
@@ -91,7 +100,7 @@ async function readAll(stream: Readable): Promise<Buffer> {
 }
 
 /**
- * The reader's stamped copy of a PDF, made on first use. The name of the
+ * The reader's stamped copy of a PDF or EPUB, made on first use. The name of the
  * copy covers the file and the stamp, so a reader whose name changes gets a
  * new copy rather than one with the old name.
  */
@@ -100,9 +109,11 @@ export async function stampedCopy(
   file: StoredFile,
   user: User,
 ): Promise<{ path: string; size: number; etag: string }> {
+  const stamper = STAMPERS[file.mime];
+  if (!stamper) throw new Error(`No stamped copy for ${file.mime}`);
   const stamp = await stampFor(db, user);
   const tag = createHash("sha256").update(`${file.sha256}|${stamp.mark}|${stamp.footer}`).digest("hex").slice(0, 20);
-  const target = path.join(CACHE, file.id, `${user.id}-${tag}.pdf`);
+  const target = path.join(CACHE, file.id, `${user.id}-${tag}.${stamper.ext}`);
 
   const ready = async () => {
     const info = await stat(target);
@@ -120,7 +131,7 @@ export async function stampedCopy(
   if (!job) {
     job = (async () => {
       const source = await readAll(await driverFor(file.driver).getStream(file.key));
-      const stamped = await stampPdf(source, stamp);
+      const stamped = await stamper.stamp(source, stamp);
       await mkdir(path.dirname(target), { recursive: true });
       const temp = `${target}.${randomBytes(6).toString("hex")}.part`;
       await writeFile(temp, stamped);

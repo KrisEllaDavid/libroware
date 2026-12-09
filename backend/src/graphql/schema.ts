@@ -110,6 +110,7 @@ type EbookFile {
   label: String
   "The name it was uploaded under. Library staff only."
   fileName: String
+  "PDFs only: an EPUB reflows to the screen, so it has no fixed pages."
   pageCount: Int
   "In bytes."
   size: Float!
@@ -123,13 +124,13 @@ type ReadingProgress {
   ebookFile: EbookFile!
   "Who is reading. Library staff see everyone's (reading history); members only their own."
   user: User!
-  "A page number in a PDF."
+  "A page number in a PDF; a CFI, epubcfi(...), in an EPUB."
   position: String!
   "How far through, from 0 to 1."
   fraction: Float!
   "When this reader first opened the file."
   startedAt: DateTime!
-  "When they last turned a page."
+  "When they last moved on in it."
   updatedAt: DateTime!
 }
 
@@ -145,7 +146,7 @@ enum BorrowOrder {
 
 type Bookmark {
   id: ID!
-  "A page number in a PDF."
+  "A page number in a PDF; a CFI, epubcfi(...), in an EPUB."
   position: String!
   label: String!
   createdAt: DateTime!
@@ -178,7 +179,7 @@ type Book {
   quantity: Int!
   available: Int!
   ebookAccess: EbookAccess!
-  "Every page of the e-book carries the reader's name and ID number."
+  "Every page (PDF) or chapter (EPUB) of the e-book carries the reader's name and ID number."
   watermark: Boolean!
   "Oldest first."
   ebooks: [EbookFile!]!

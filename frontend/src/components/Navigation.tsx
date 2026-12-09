@@ -372,8 +372,9 @@ const Navigation: React.FC = () => {
         id="mobile-menu"
         aria-hidden={!isMenuOpen}
         className={cn(
-          "fixed inset-y-0 right-0 z-drawer flex w-[min(20rem,85vw)] flex-col bg-white shadow-2xl transition-transform duration-300 ease-spring dark:bg-gray-900 sm:hidden",
-          isMenuOpen ? "translate-x-0" : "translate-x-full"
+          "fixed inset-y-0 right-0 z-drawer flex w-[min(20rem,85vw)] flex-col bg-white transition-[transform,visibility,box-shadow] duration-300 ease-spring dark:bg-gray-900 sm:hidden",
+          // Closed: no shadow showing at the screen's edge, nothing to tab into.
+          isMenuOpen ? "translate-x-0 shadow-2xl" : "invisible translate-x-full"
         )}
       >
         <div className="flex items-center gap-3 border-b border-gray-200 bg-emerald-700 px-5 py-4 text-white dark:border-gray-800 dark:bg-emerald-900">

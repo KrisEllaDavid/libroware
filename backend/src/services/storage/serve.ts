@@ -20,7 +20,8 @@ import { pipeline } from "node:stream/promises";
 import type { NextFunction, Request, Response } from "express";
 import type { StoredFile } from "@prisma/client";
 import type { Db } from "../../db.js";
-import { refusal, stampedCopy, verifyLink } from "../ebooks/access.js";
+import { canStamp, refusal, stampedCopy, verifyLink } from "../ebooks/access.js";
+import { EPUB_MIME } from "../ebooks/epub.js";
 import { type ByteRange, driverFor, MissingFileError } from "./drivers.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -108,19 +109,19 @@ async function send(req: Request, res: Response, source: Source, what: string): 
 const fromDriver = (file: StoredFile) => (range?: ByteRange) => driverFor(file.driver).getStream(file.key, range);
 
 /** "Things Fall Apart - Volume 2.pdf", safe in a header and on any file system. */
-function downloadName(title: string, label: string | null): string {
+function downloadName(title: string, label: string | null, mime: string): string {
   const base = `${title}${label ? ` - ${label}` : ""}`
     .replace(/[\\/:*?"<>|\p{Cc}]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 150);
-  return `${base || "ebook"}.pdf`;
+  return `${base || "ebook"}.${mime === EPUB_MIME ? "epub" : "pdf"}`;
 }
 
 function disposition(download: boolean, name: string): string {
   if (!download) return "inline";
   const ascii = name.normalize("NFD").replace(/[^\x20-\x7e]/g, "").replace(/"/g, "");
-  return `attachment; filename="${ascii || "ebook.pdf"}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+  return `attachment; filename="${ascii || "ebook"}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 }
 
 async function sendEbook(db: Db, req: Request, res: Response, file: StoredFile): Promise<void> {
@@ -143,9 +144,9 @@ async function sendEbook(db: Db, req: Request, res: Response, file: StoredFile):
   const common = {
     mime: file.mime,
     cacheControl: "private, no-store",
-    disposition: disposition(claim.dl, downloadName(entry.book.title, entry.label)),
+    disposition: disposition(claim.dl, downloadName(entry.book.title, entry.label, file.mime)),
   };
-  if (entry.book.watermark && file.mime === "application/pdf") {
+  if (entry.book.watermark && canStamp(file.mime)) {
     const copy = await stampedCopy(db, file, user);
     await send(
       req,

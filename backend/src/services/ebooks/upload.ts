@@ -24,6 +24,7 @@ import { isStaff } from "../../graphql/context.js";
 import type { ChangeSet } from "../live.js";
 import { accountRole } from "../session.js";
 import { deleteFile, saveFile } from "../storage/files.js";
+import { EPUB_MIME, EpubRejected, inspectEpub, looksLikeZip, NotAnEpub } from "./epub.js";
 import { inspectPdf, looksLikePdf, PdfRejected } from "./pdf.js";
 
 export const MAX_EBOOK_BYTES = 200 * 1024 * 1024;
@@ -85,29 +86,40 @@ export function ebookUploads(db: Db): Router {
         }
 
         const bytes = await readFile(temp);
-        if (!looksLikePdf(bytes)) return fail(res, 415, "Upload a PDF file.");
-        let pageCount: number;
+        const notEbook = "Upload a PDF or EPUB file.";
+        let format: "PDF" | "EPUB";
+        let pageCount: number | null = null;
         try {
-          ({ pageCount } = await inspectPdf(bytes));
+          if (looksLikePdf(bytes)) {
+            format = "PDF";
+            ({ pageCount } = await inspectPdf(bytes));
+          } else if (looksLikeZip(bytes)) {
+            format = "EPUB";
+            await inspectEpub(bytes);
+          } else {
+            return fail(res, 415, notEbook);
+          }
         } catch (err) {
-          if (err instanceof PdfRejected) return fail(res, 422, err.message);
+          if (err instanceof NotAnEpub) return fail(res, 415, notEbook);
+          if (err instanceof PdfRejected || err instanceof EpubRejected) return fail(res, 422, err.message);
           throw err;
         }
 
         const label = typeof req.body?.label === "string" ? req.body.label.trim().slice(0, 120) || null : null;
-        const stored = await saveFile(db, "EBOOK", bytes, "application/pdf");
+        const mime = format === "PDF" ? "application/pdf" : EPUB_MIME;
+        const stored = await saveFile(db, "EBOOK", bytes, mime);
         try {
           const entry = await db.ebookFile.create({
             data: {
               bookId: book.id,
               fileId: stored.id,
-              format: "PDF",
+              format,
               label,
-              fileName: uploadedName(req.file.originalname) || "book.pdf",
+              fileName: uploadedName(req.file.originalname) || (format === "PDF" ? "book.pdf" : "book.epub"),
               pageCount,
             },
           });
-          res.status(201).json({ id: entry.id, pageCount, size: stored.size });
+          res.status(201).json({ id: entry.id, format, pageCount, size: stored.size });
         } catch (err) {
           await deleteFile(db, stored.id);
           throw err;

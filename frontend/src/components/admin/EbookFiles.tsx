@@ -18,11 +18,13 @@ interface Upload {
   error?: string;
 }
 
-const isPdf = (file: File) => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+/** What the server takes. It checks the contents; this only spares a pointless upload. */
+const isEbook = (file: File) =>
+  ["application/pdf", "application/epub+zip"].includes(file.type) || /\.(pdf|epub)$/i.test(file.name);
 
 /** "Tome_2-final.pdf" → "Tome 2 final": a starting point the librarian can rename. */
 const labelFromName = (name: string) =>
-  name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  name.replace(/\.(pdf|epub)$/i, "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
 
 /**
  * The files that make up a book's e-book, in the staff book form: what is
@@ -101,7 +103,7 @@ const EbookFiles: React.FC<{ bookId: string; formFormat: BookFormat }> = ({ book
       ...picked.map((file): Upload => {
         const key = nextKey.current++;
         const base = { key, name: file.name, file, progress: 0, label: label ? labelFromName(file.name) : undefined };
-        if (!isPdf(file)) return { ...base, state: "failed", error: t("ebooks.notPdf") };
+        if (!isEbook(file)) return { ...base, state: "failed", error: t("ebooks.notEbook") };
         if (file.size > MAX_EBOOK_BYTES) {
           return { ...base, state: "failed", error: t("ebooks.tooLarge", { size: formatBytes(MAX_EBOOK_BYTES, i18n.language) }) };
         }
@@ -204,8 +206,15 @@ const EbookFiles: React.FC<{ bookId: string; formFormat: BookFormat }> = ({ book
                     </div>
                   ) : (
                     <div className="flex items-center gap-3">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-red-50 text-2xs font-bold text-red-700 dark:bg-red-900/30 dark:text-red-300">
-                        PDF
+                      <span
+                        className={cn(
+                          "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-2xs font-bold",
+                          file.format === "EPUB"
+                            ? "bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300"
+                            : "bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300",
+                        )}
+                      >
+                        {file.format}
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium text-gray-900 dark:text-white">
@@ -330,7 +339,7 @@ const EbookFiles: React.FC<{ bookId: string; formFormat: BookFormat }> = ({ book
             <input
               ref={inputRef}
               type="file"
-              accept="application/pdf,.pdf"
+              accept="application/pdf,.pdf,application/epub+zip,.epub"
               multiple
               hidden
               onChange={(e) => {

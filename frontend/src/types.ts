@@ -50,7 +50,7 @@ export interface EbookFile {
 }
 
 export interface ReadingProgress {
-  /** A page number, for a PDF. */
+  /** A page number in a PDF; a CFI, epubcfi(...), in an EPUB. */
   position: string;
   /** How far through, 0 to 1. */
   fraction: number;

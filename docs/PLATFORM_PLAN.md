@@ -300,6 +300,28 @@ Progress:
       started and last read; staff only; `ReadingProgress.startedAt` added). Both pages,
       their dialogs and the pager are in French too. The admin tab now follows the address,
       so links, Back and reload land on the right tab.
+- [x] E-books, EPUB (2026-12-09). Staff upload EPUBs beside PDFs, in the same place and
+      under the same 200 MB limit. An upload is checked by opening its container and package
+      (fflate and fast-xml-parser, reading only those small files). It is refused if it is not
+      an EPUB (415), if it is damaged, or if a publisher's DRM locks it (`rights.xml`, or
+      anything in `encryption.xml` beyond font obfuscation) (422). It has no page count. A
+      watermarked EPUB is stamped per reader: a line with the institution, reader and matricule
+      at the top and foot of every chapter (pinned to the foot of each page in a fixed-layout
+      book), repacked as a valid EPUB ("mimetype" first and stored). The copy is cached like
+      the PDFs and is what downloads, as `.epub`. The reader (`/read/<file>`) loads epub.js in
+      its own chunk (about 108 KB gzipped, fetched only when an EPUB is opened). It downloads
+      the file with a progress bar and lays it out in pages: two side by side from 800 px,
+      chapters in sandboxed frames with scripts off. Pages turn with the arrows, the arrow
+      keys, a swipe or a tap near an edge. There is a contents panel (nested entries,
+      current chapter marked) and a text size from 80 % to 200 %, kept per browser. The
+      app's dark theme recolours the text (fixed-layout pages keep their paper). Places are
+      CFIs, checked by the server. Percentages are estimated from the chapter until the book
+      has been measured in the background; the measurements are kept in the browser.
+      Bookmarks take their chapter's name and show how far through they are. **Continue
+      reading** and reading history show a percentage for EPUBs. Also: the closed side
+      panel and the phone menu no longer cast a shadow at the screen's edge, and can no longer
+      be reached with Tab while closed. If a book's watermark setting is changed after readers
+      started it, their saved places shift by one block (the stamp line counts in CFIs).
 
 ## 7. Phase 5: UI rebuild (shadcn, responsive per role)
 
