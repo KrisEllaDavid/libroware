@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useInstitution } from "../context/InstitutionContext";
 
 interface SplashScreenProps {
   onFinish: () => void;
@@ -23,6 +25,8 @@ const SplashScreen: React.FC<SplashScreenProps> = ({
   duration = 5000,
 }) => {
   const [phase, setPhase] = useState<Phase>("initial");
+  const { t } = useTranslation();
+  const { institution } = useInstitution();
 
   useEffect(() => {
     const timers = [
@@ -36,6 +40,8 @@ const SplashScreen: React.FC<SplashScreenProps> = ({
 
   const revealed = phase === "textReveal" || phase === "fadeOut";
   const word = "Libroware";
+  // Whose library this is, once setup has named it.
+  const subtitle = institution?.configured ? institution.name : t("app.tagline", "Library Management System");
 
   return (
     <div
@@ -51,7 +57,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            "radial-gradient(60% 50% at 30% 20%, rgba(131,194,163,0.22), transparent 70%), radial-gradient(50% 45% at 75% 85%, rgba(47,138,102,0.28), transparent 70%)",
+            "radial-gradient(60% 50% at 30% 20%, rgb(var(--brand-300) / 0.22), transparent 70%), radial-gradient(50% 45% at 75% 85%, rgb(var(--brand-500) / 0.28), transparent 70%)",
         }}
       />
 
@@ -98,7 +104,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({
             transitionDelay: "700ms",
           }}
         >
-          Congo-Cameroon Interstate University Library
+          {subtitle}
         </p>
 
         {/* Progress rail — tells you the wait is finite. */}

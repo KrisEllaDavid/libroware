@@ -6,11 +6,11 @@
  * into what the API takes.
  */
 
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { Institution, InstitutionType } from '../../types';
-import { Checkbox, Input, Select } from '../ui';
+import { Button, Checkbox, Icon, Input, Select, cn } from '../ui';
 
 // ── Profile ─────────────────────────────────────────────────────────────────
 
@@ -125,7 +125,7 @@ export const ProfileFields: React.FC<{
           value={draft.shortName}
           onChange={(e) => set('shortName', e.target.value)}
           placeholder={t('wizard.shortNamePlaceholder', 'UDo')}
-          hint={t('wizard.shortNameHint', 'Shown on phones under the app icon.')}
+          hint={t('wizard.shortNameHint', 'Used where space is short, such as the header.')}
           maxLength={30}
         />
       </div>
@@ -208,6 +208,161 @@ export const ProfileFields: React.FC<{
           onChange={(v) => set('accentColor', v)}
           error={errors.accentColor && (showErrors || draft.accentColor.length === 7) ? errors.accentColor : null}
           hint={t('wizard.accentHint', 'Highlights and badges.')}
+        />
+      </div>
+    </div>
+  );
+};
+
+// ── Logo ────────────────────────────────────────────────────────────────────
+
+const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml'];
+const LOGO_MAX_BYTES = 5 * 1024 * 1024;
+
+/** The picked file as a data URL; rejects with a message for the person. */
+function readLogo(file: File, t: TFunction): Promise<string> {
+  if (!LOGO_TYPES.includes(file.type)) {
+    return Promise.reject(new Error(t('wizard.logoType', 'Use a PNG, JPEG, WebP or SVG image.')));
+  }
+  if (file.size > LOGO_MAX_BYTES) {
+    return Promise.reject(new Error(t('wizard.logoTooBig', 'The logo must be 5 MB or smaller.')));
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error(t('wizard.logoUnreadable', 'That file could not be read.')));
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Picks the logo. The preview shows it on white, as the app shows it. A file
+ * can also be dropped on the tile.
+ */
+export const LogoField: React.FC<{
+  /** The logo to show: the saved one, or one picked and not yet uploaded. */
+  src: string | null;
+  onPick: (dataUrl: string) => void;
+  onRemove: () => void;
+  /** Shown above the hint; leave out where a card title already says "Logo". */
+  label?: string;
+  busy?: boolean;
+  /** Removing asks first: the original file may not be at hand to upload again. */
+  confirmRemove?: boolean;
+}> = ({ src, onPick, onRemove, label, busy, confirmRemove }) => {
+  const { t } = useTranslation();
+  const input = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    setConfirming(false);
+    try {
+      onPick(await readLogo(file, t));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  return (
+    <div className="flex items-start gap-4">
+      <button
+        type="button"
+        onClick={() => input.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          pick(e.dataTransfer.files[0]);
+        }}
+        disabled={busy}
+        aria-label={src ? t('wizard.logoReplace', 'Replace') : t('wizard.logoUpload', 'Upload a logo')}
+        className={cn(
+          'flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white p-2.5 transition-colors',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900',
+          src ? 'border border-gray-200 dark:border-gray-700' : 'border-2 border-dashed border-gray-300 dark:border-gray-600 dark:bg-gray-800/40',
+          dragging && 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40'
+        )}
+      >
+        {src ? (
+          <img src={src} alt="" className="h-full w-full object-contain" />
+        ) : (
+          <Icon name="upload" size={22} className="text-gray-400" />
+        )}
+      </button>
+
+      <div className="min-w-0 flex-1 space-y-2.5">
+        <div className="space-y-0.5">
+          {label && <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{label}</p>}
+          <p className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+            {t(
+              'wizard.logoHint',
+              'PNG, JPEG, WebP or SVG, up to 5 MB. It sits on white, so a logo drawn for a light background works best.'
+            )}
+          </p>
+        </div>
+
+        {confirming ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-gray-700 dark:text-gray-300">{t('wizard.logoRemoveAsk', 'Remove the logo?')}</span>
+            <Button
+              size="sm"
+              variant="destructive"
+              loading={busy}
+              onClick={() => {
+                setConfirming(false);
+                onRemove();
+              }}
+            >
+              {t('wizard.logoRemove', 'Remove')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirming(false)} disabled={busy}>
+              {t('wizard.logoKeep', 'Keep it')}
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" icon="upload" onClick={() => input.current?.click()} loading={busy}>
+              {src ? t('wizard.logoReplace', 'Replace') : t('wizard.logoUpload', 'Upload a logo')}
+            </Button>
+            {src && (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="trash"
+                disabled={busy}
+                onClick={() => (confirmRemove ? setConfirming(true) : onRemove())}
+              >
+                {t('wizard.logoRemove', 'Remove')}
+              </Button>
+            )}
+          </div>
+        )}
+
+        {error && (
+          <p role="alert" className="flex items-start gap-1 text-xs font-medium text-red-600 dark:text-red-400">
+            <Icon name="alert" size={13} className="mt-px shrink-0" />
+            <span>{error}</span>
+          </p>
+        )}
+        <input
+          ref={input}
+          type="file"
+          accept={LOGO_TYPES.join(',')}
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden
+          onChange={(e) => {
+            pick(e.target.files?.[0]);
+            e.target.value = '';
+          }}
         />
       </div>
     </div>

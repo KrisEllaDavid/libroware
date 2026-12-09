@@ -11,13 +11,15 @@ import cn from "./cn";
  * clash with the tuned green — this is built from the same tokens.
  */
 
+// The greens are the brand ramp, so the scene takes the institution's colour.
+// SVG fill and stop-color attributes resolve CSS variables.
 const C = {
-  ink: "#133C2F",
-  deep: "#164A38",
-  brand: "#1F7454",
-  mid: "#2F8A66",
-  sage: "#83C2A3",
-  mist: "#D7ECE0",
+  ink: "rgb(var(--brand-900))",
+  deep: "rgb(var(--brand-800))",
+  brand: "rgb(var(--brand-600))",
+  mid: "rgb(var(--brand-500))",
+  sage: "rgb(var(--brand-300))",
+  mist: "rgb(var(--brand-100))",
   paper: "#FAFAF8",
   amber: "#C9822A",
   sand: "#F3D49F",

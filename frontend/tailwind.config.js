@@ -102,6 +102,16 @@ const purple = {
   950: "#191427",
 };
 
+// The brand and accent ramps are CSS variables ("r g b"), so each institution's
+// colours re-skin the app at runtime (src/theme/brand.ts). Their defaults in
+// index.css are the `brand` and `purple` values above.
+const fromVars = (name) =>
+  Object.fromEntries(
+    Object.keys(brand).map((shade) => [shade, `rgb(var(--${name}-${shade}) / <alpha-value>)`])
+  );
+const brandVars = fromVars("brand");
+const accentVars = fromVars("accent");
+
 // Shadows are tinted with the darkest brand green rather than pure black.
 // Neutral-black shadows on a warm surface read as grime; a tinted shadow reads
 // as light falling through the room the interface lives in.
@@ -113,8 +123,8 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        emerald: brand,
-        brand,
+        emerald: brandVars,
+        brand: brandVars,
         gray: neutral,
         neutral,
         stone: neutral,
@@ -127,11 +137,11 @@ module.exports = {
         blue: blue,
         sky: blue,
         indigo: blue,
-        purple: purple,
-        violet: purple,
-        fuchsia: purple,
-        green: brand,
-        teal: brand,
+        purple: accentVars,
+        violet: accentVars,
+        fuchsia: accentVars,
+        green: brandVars,
+        teal: brandVars,
         cyan: blue,
       },
 

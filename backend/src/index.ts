@@ -25,6 +25,8 @@ import type { Ctx } from "./graphql/context.js";
 import { resolvers } from "./graphql/resolvers/index.js";
 import { typeDefs } from "./graphql/schema.js";
 import { startScheduler } from "./services/scheduler.js";
+import { BRANDING_DIR, BRANDING_URL, webManifest } from "./services/branding.js";
+import { getInstitution } from "./services/institution.js";
 
 const clientIp = (req: Request): string => ipKeyGenerator(req.ip ?? "unknown");
 
@@ -95,6 +97,24 @@ async function main(): Promise<void> {
       res.json({ status: "ok" });
     } catch {
       res.status(503).json({ status: "database unavailable" });
+    }
+  });
+
+  // The logo and app icons. Every link to them carries ?v=, so they can be cached long.
+  app.use(
+    BRANDING_URL,
+    express.static(BRANDING_DIR, { index: false, maxAge: "30d", dotfiles: "deny", fallthrough: false }),
+  );
+
+  // Built from the institution's settings, so the installed app has its name and logo.
+  app.get("/manifest.webmanifest", async (_req, res, next) => {
+    try {
+      res
+        .type("application/manifest+json")
+        .set("Cache-Control", "no-cache")
+        .send(JSON.stringify(webManifest(await getInstitution(db))));
+    } catch (err) {
+      next(err);
     }
   });
 

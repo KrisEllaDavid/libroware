@@ -144,6 +144,7 @@ type Institution {
   email: String
   phone: String
   website: String
+  "The logo, trimmed, at most 512 px across. Null until one is uploaded."
   logoUrl: String
   primaryColor: String!
   accentColor: String!
@@ -492,6 +493,9 @@ type Mutation {
 
   # Institution settings (admin only)
   updateInstitutionProfile(input: InstitutionProfileInput!): Institution!
+  "A PNG, JPEG, WebP or SVG image as a data URL, 5 MB at most. Stored as a PNG."
+  uploadLogo(imageData: String!): Institution!
+  removeLogo: Institution!
   updateLibraryRules(input: LibraryRulesInput!): Institution!
 
   # Fine mutations

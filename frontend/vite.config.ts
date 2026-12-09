@@ -46,6 +46,9 @@ export default defineConfig(({ mode }) => {
                 rewrite: (p) => p.replace(/^\/api\/graphql/, "/graphql"),
                 changeOrigin: true,
               },
+              // Uploaded files and the manifest built from the institution's settings.
+              "/files": { target: "http://localhost:4000", changeOrigin: true },
+              "/manifest.webmanifest": { target: "http://localhost:4000", changeOrigin: true },
             }
           : undefined,
     },

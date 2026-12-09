@@ -19,6 +19,10 @@
     "openUserMenu":       "Ouvrir le menu utilisateur"
   },
   "auth": {
+    "taglineFor": "Chaque titre, chaque emprunteur et chaque échéance de la bibliothèque {{name}}.",
+    "taglineGeneric": "Chaque titre, chaque emprunteur et chaque échéance, au même endroit.",
+    "taglineSub": "Catalogue · Emprunts · Réservations · Amendes",
+    "taglineSubNoFines": "Catalogue · Emprunts · Réservations",
     "signIn":           "Connectez-vous à votre compte",
     "email":            "Adresse e-mail",
     "password":         "Mot de passe",
@@ -479,7 +483,10 @@
     "holdLabel":    "Garder un exemplaire rendu pendant (heures)",
     "holdInvalid":  "Saisissez un nombre entier d'heures entre 1 et 720.",
     "save":         "Enregistrer",
-    "saved":        "Paramètres enregistrés"
+    "saved":        "Paramètres enregistrés",
+    "logoDescription": "Affiché à côté de Libroware dans l'en-tête et sur la page de connexion. Enregistré dès que vous le choisissez.",
+    "logoSaved":    "Logo mis à jour",
+    "logoRemoved":  "Logo retiré"
   },
   "wizard": {
     "title":        "Configurer votre bibliothèque",
@@ -502,7 +509,7 @@
     "nameRequired": "Saisissez le nom de l'établissement.",
     "shortName":    "Nom court",
     "shortNamePlaceholder": "UDo",
-    "shortNameHint": "Affiché sur les téléphones sous l'icône de l'application.",
+    "shortNameHint": "Utilisé quand la place manque, comme dans l'en-tête.",
     "type":         "Type",
     "types": {
       "UNIVERSITY": "Université",
@@ -521,6 +528,18 @@
     "primaryHint":  "Boutons, liens et en-tête.",
     "accentColor":  "Couleur d'accent",
     "accentHint":   "Mises en avant et badges.",
+    "logo":         "Logo",
+    "logoHint":     "PNG, JPEG, WebP ou SVG, 5 Mo au plus. Il est posé sur du blanc : un logo prévu pour un fond clair convient le mieux.",
+    "logoUpload":   "Ajouter un logo",
+    "logoReplace":  "Remplacer",
+    "logoRemove":   "Retirer",
+    "logoRemoveAsk": "Retirer le logo ?",
+    "logoKeep":     "Le garder",
+    "logoType":     "Utilisez une image PNG, JPEG, WebP ou SVG.",
+    "logoTooBig":   "Le logo doit faire 5 Mo au plus.",
+    "logoUnreadable": "Ce fichier n'a pas pu être lu.",
+    "logoFailed":   "Le logo n'a pas été enregistré ({{message}}). Vous pouvez l'ajouter dans les Paramètres.",
+    "noLogo":       "Pas encore",
     "colourInvalid": "Utilisez une couleur comme #1F7454.",
     "lowContrast":  "Un texte blanc est difficile à lire sur cette couleur ; une teinte plus foncée conviendra mieux.",
     "colours":      "Couleurs",

@@ -4,12 +4,14 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { COMPLETE_SETUP, VERIFY_SETUP_CODE } from '../../graphql/mutations';
 import { useAuth } from '../../context/AuthContext';
-import { rememberInstitution, useInstitution } from '../../context/InstitutionContext';
+import { rememberInstitution, useInstitution, useUploadLogo } from '../../context/InstitutionContext';
+import { useToast } from '../../context/ToastContext';
 import type { Institution, User } from '../../types';
 import { Alert, Button, Card, CardBody, CardFooter, Icon, Input, SectionLabel, cn } from '../ui';
 import {
   FineRulesFields,
   HoldHoursField,
+  LogoField,
   ProfileFields,
   hasErrors,
   profileErrors,
@@ -48,6 +50,7 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
   const navigate = useNavigate();
   const { login, user, logout } = useAuth();
   const { institution } = useInstitution();
+  const { addToast } = useToast();
 
   const steps: Step[] = needsAdmin
     ? ['code', 'profile', 'rules', 'admin', 'review']
@@ -58,6 +61,8 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
   const [code, setCode] = useState('');
   const [profile, setProfile] = useState(() => toProfileDraft(institution!));
   const [rules, setRules] = useState(() => toRulesDraft(institution!));
+  // A data URL, uploaded once setup is complete (only an administrator may).
+  const [logo, setLogo] = useState<string | null>(null);
   const [admin, setAdmin] = useState<AdminDraft>({ firstName: '', lastName: '', email: '', password: '', confirm: '' });
   const [showErrors, setShowErrors] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +74,8 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
     errorPolicy: 'none',
     update: (cache, { data }) => rememberInstitution(cache, data?.completeSetup.institution),
   });
+  const [uploadLogo, { loading: uploading }] = useUploadLogo();
+  const busy = finishing || uploading;
 
   const adminErrors = {
     firstName: admin.firstName.trim() ? null : t('wizard.required', 'Required.'),
@@ -133,10 +140,26 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
       });
       const auth = data?.completeSetup.auth;
       if (auth) login(auth.token, auth.user);
-      navigate('/admin?tab=home', { replace: true });
     } catch (e) {
       setError((e as Error).message);
+      return;
     }
+    // Setup is done whatever happens to the logo; it can be added in Settings.
+    if (logo) {
+      try {
+        await uploadLogo({ variables: { imageData: logo } });
+      } catch (e) {
+        addToast(
+          t('wizard.logoFailed', {
+            message: (e as Error).message,
+            defaultValue: `The logo was not saved (${(e as Error).message}). You can add it in Settings.`,
+          }),
+          'error',
+          8000
+        );
+      }
+    }
+    navigate('/admin?tab=home', { replace: true });
   };
 
   const toggleLang = () => {
@@ -262,7 +285,17 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
               )}
 
               {step === 'profile' && (
-                <ProfileFields draft={profile} onChange={setProfile} showErrors={showErrors} />
+                <>
+                  <ProfileFields draft={profile} onChange={setProfile} showErrors={showErrors} />
+                  <div className="border-t border-gray-100 pt-5 dark:border-gray-800">
+                    <LogoField
+                      label={t('wizard.logo', 'Logo')}
+                      src={logo}
+                      onPick={setLogo}
+                      onRemove={() => setLogo(null)}
+                    />
+                  </div>
+                </>
               )}
 
               {step === 'rules' && (
@@ -356,6 +389,15 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
                     {profile.shortName.trim() && <span className="text-gray-500"> · {profile.shortName.trim()}</span>}
                     <span className="block text-xs text-gray-500">{typeLabel}</span>
                   </ReviewRow>
+                  <ReviewRow label={t('wizard.logo', 'Logo')} onEdit={() => go('profile')}>
+                    {logo ? (
+                      <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-gray-200 bg-white p-1.5 dark:border-gray-700">
+                        <img src={logo} alt="" className="h-full w-full object-contain" />
+                      </span>
+                    ) : (
+                      <span className="text-gray-500">{t('wizard.noLogo', 'None yet')}</span>
+                    )}
+                  </ReviewRow>
                   <ReviewRow label={t('wizard.colours', 'Colours')} onEdit={() => go('profile')}>
                     <span className="inline-flex items-center gap-2">
                       <Swatch colour={profile.primaryColor} />
@@ -386,14 +428,14 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
 
             <CardFooter className="justify-between">
               {index > 0 ? (
-                <Button type="button" icon="arrowLeft" onClick={back} disabled={finishing}>
+                <Button type="button" icon="arrowLeft" onClick={back} disabled={busy}>
                   {t('wizard.back', 'Back')}
                 </Button>
               ) : (
                 <span />
               )}
               {step === 'review' ? (
-                <Button type="submit" variant="primary" icon="check" loading={finishing}>
+                <Button type="submit" variant="primary" icon="check" loading={busy}>
                   {t('wizard.finish', 'Finish setup')}
                 </Button>
               ) : (

@@ -7,22 +7,38 @@
 /* ───────────────────────────────────────────────────────────────────────────
    Tokens
 
-   The Tailwind ramps in tailwind.config.js are the source of truth for colour.
-   These variables exist for the handful of places that need a raw value —
-   chart series, inline SVG fills, gradient stops — so charts and components
-   never drift apart.
+   The Tailwind ramps in tailwind.config.js are the source of truth for colour,
+   except brand and accent, which come from the variables below so each
+   institution's colours can replace them. The others exist for the handful of
+   places that need a raw value — chart series, inline SVG fills, gradient
+   stops — so charts and components never drift apart.
    ─────────────────────────────────────────────────────────────────────────── */
 :root {
-  --brand-50: #eef7f2;
-  --brand-100: #d7ece0;
-  --brand-200: #b0d9c4;
-  --brand-300: #83c2a3;
-  --brand-400: #55a682;
-  --brand-500: #2f8a66;
-  --brand-600: #1f7454;
-  --brand-700: #195c44;
-  --brand-800: #164a38;
-  --brand-900: #133c2f;
+  /* Brand and accent ramps as "r g b", read by the emerald and purple ramps in
+     tailwind.config.js. These are the Libroware defaults; an institution's own
+     colours replace them at runtime (src/theme/brand.ts). */
+  --brand-50: 238 247 242; /* #EEF7F2 */
+  --brand-100: 215 236 224; /* #D7ECE0 */
+  --brand-200: 176 217 196; /* #B0D9C4 */
+  --brand-300: 131 194 163; /* #83C2A3 */
+  --brand-400: 85 166 130; /* #55A682 */
+  --brand-500: 47 138 102; /* #2F8A66 */
+  --brand-600: 31 116 84; /* #1F7454 */
+  --brand-700: 25 92 68; /* #195C44 */
+  --brand-800: 22 74 56; /* #164A38 */
+  --brand-900: 19 60 47; /* #133C2F */
+  --brand-950: 8 33 26; /* #08211A */
+  --accent-50: 243 241 249; /* #F3F1F9 */
+  --accent-100: 228 224 242; /* #E4E0F2 */
+  --accent-200: 201 193 229; /* #C9C1E5 */
+  --accent-300: 167 155 211; /* #A79BD3 */
+  --accent-400: 133 115 189; /* #8573BD */
+  --accent-500: 106 87 163; /* #6A57A3 */
+  --accent-600: 85 68 133; /* #554485 */
+  --accent-700: 69 55 107; /* #45376B */
+  --accent-800: 57 46 87; /* #392E57 */
+  --accent-900: 48 40 72; /* #302848 */
+  --accent-950: 25 20 39; /* #191427 */
 
   --ink-50: #fafaf8;
   --ink-100: #f4f4f1;

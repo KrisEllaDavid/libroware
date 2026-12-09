@@ -6,6 +6,7 @@ import ThemeToggle from "../components/ThemeToggle";
 import { useTranslation } from "react-i18next";
 import { GET_UNREAD_NOTIFICATIONS_COUNT } from "../graphql/queries";
 import { Avatar, Icon, IconName, cn } from "./ui";
+import { InstitutionBadge } from "./common/Brand";
 
 /* ── Notification bell ────────────────────────────────────────────────────── */
 
@@ -212,6 +213,13 @@ const Navigation: React.FC = () => {
           </div>
 
           <div className="ml-auto flex items-center gap-1">
+            {/* Whose library: the logo always, the name where there is room. */}
+            <InstitutionBadge
+              tone="onBrand"
+              className="mr-1 border-r border-white/20 pr-3"
+              logoClassName="h-7 w-7"
+              nameClassName="hidden max-w-[12rem] text-sm font-medium md:block lg:hidden xl:block"
+            />
             <ThemeToggle />
             <NotificationBell />
 

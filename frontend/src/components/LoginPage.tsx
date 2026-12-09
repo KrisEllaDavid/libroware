@@ -6,6 +6,7 @@ import { LOGIN } from '../graphql/mutations';
 import { useAuth } from '../context/AuthContext';
 import { useInstitution } from '../context/InstitutionContext';
 import { Alert, Button, Icon, Input, LibraryScene } from './ui';
+import { InstitutionBadge } from './common/Brand';
 
 const LoginPage: React.FC = () => {
   const { t, i18n } = useTranslation();
@@ -88,6 +89,12 @@ const LoginPage: React.FC = () => {
             a comfortable measure so it doesn't stretch on a wide window. */}
         <main className="flex flex-1 items-center px-6 pb-12 sm:px-10 lg:px-14">
           <div className="mx-auto w-full max-w-[24rem] animate-fade-up">
+            <InstitutionBadge
+              fullName
+              className="mb-6 gap-3"
+              logoClassName="h-12 w-12 rounded-xl p-1"
+              nameClassName="text-sm font-medium leading-snug whitespace-normal"
+            />
             <h1 className="font-display text-[1.75rem] font-semibold tracking-tight text-gray-900 dark:text-white sm:text-3xl">
               {t('auth.signIn')}
             </h1>
@@ -183,10 +190,12 @@ const LoginPage: React.FC = () => {
             legible over whatever part of the illustration falls behind it. */}
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-emerald-950 via-emerald-950/80 to-transparent px-12 pb-12 pt-24">
           <p className="max-w-md font-display text-2xl font-medium leading-snug tracking-tight text-white">
-            {t(
-              'auth.tagline',
-              'Every title, borrower and due date for the Congo-Cameroon Interstate University library.'
-            )}
+            {institution?.configured
+              ? t('auth.taglineFor', {
+                  name: institution.name,
+                  defaultValue: `Every title, borrower and due date for the ${institution.name} library.`,
+                })
+              : t('auth.taglineGeneric', 'Every title, borrower and due date, in one place.')}
           </p>
           <p className="mt-3 text-sm text-emerald-100/80">
             {finesEnabled

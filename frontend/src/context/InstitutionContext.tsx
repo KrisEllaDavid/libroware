@@ -1,9 +1,10 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo } from 'react';
 import { type ApolloCache, useMutation, useQuery } from '@apollo/client';
 import { useTranslation } from 'react-i18next';
 import { GET_INSTITUTION } from '../graphql/queries';
-import { UPDATE_INSTITUTION_PROFILE, UPDATE_LIBRARY_RULES } from '../graphql/mutations';
+import { REMOVE_LOGO, UPDATE_INSTITUTION_PROFILE, UPDATE_LIBRARY_RULES, UPLOAD_LOGO } from '../graphql/mutations';
 import type { Institution } from '../types';
+import { applyBrand } from '../theme/brand';
 
 interface InstitutionContextValue {
   /** Null only on a first visit, before the settings have loaded once. */
@@ -32,6 +33,12 @@ export const InstitutionProvider: React.FC<{ children: React.ReactNode }> = ({ c
   });
   const institution = data?.institution ?? null;
   const currency = institution?.currency ?? 'XAF';
+
+  // The institution's colours, before paint so the defaults never flash.
+  // Libroware's own name and icons stay as they are.
+  const primaryColor = institution?.primaryColor;
+  const accentColor = institution?.accentColor;
+  useLayoutEffect(() => applyBrand(primaryColor, accentColor), [primaryColor, accentColor]);
 
   // Until someone picks a language themselves, the institution's applies.
   const defaultLanguage = institution?.defaultLanguage;
@@ -79,6 +86,20 @@ export function useUpdateLibraryRules() {
   return useMutation<{ updateLibraryRules: Institution }>(UPDATE_LIBRARY_RULES, {
     errorPolicy: 'none',
     update: (cache, { data }) => rememberInstitution(cache, data?.updateLibraryRules),
+  });
+}
+
+export function useUploadLogo() {
+  return useMutation<{ uploadLogo: Institution }>(UPLOAD_LOGO, {
+    errorPolicy: 'none',
+    update: (cache, { data }) => rememberInstitution(cache, data?.uploadLogo),
+  });
+}
+
+export function useRemoveLogo() {
+  return useMutation<{ removeLogo: Institution }>(REMOVE_LOGO, {
+    errorPolicy: 'none',
+    update: (cache, { data }) => rememberInstitution(cache, data?.removeLogo),
   });
 }
 

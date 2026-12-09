@@ -19,6 +19,10 @@
     "openUserMenu":       "Open user menu"
   },
   "auth": {
+    "taglineFor": "Every title, borrower and due date for the {{name}} library.",
+    "taglineGeneric": "Every title, borrower and due date, in one place.",
+    "taglineSub": "Catalogue · Borrowing · Reservations · Fines",
+    "taglineSubNoFines": "Catalogue · Borrowing · Reservations",
     "signIn":           "Sign in to your account",
     "email":            "Email address",
     "password":         "Password",
@@ -479,7 +483,10 @@
     "holdLabel":    "Hold a returned copy for (hours)",
     "holdInvalid":  "Enter a whole number of hours between 1 and 720.",
     "save":         "Save",
-    "saved":        "Settings saved"
+    "saved":        "Settings saved",
+    "logoDescription": "Shown beside Libroware in the header and on the sign-in page. Saved as soon as you choose it.",
+    "logoSaved":    "Logo updated",
+    "logoRemoved":  "Logo removed"
   },
   "wizard": {
     "title":        "Set up your library",
@@ -502,7 +509,7 @@
     "nameRequired": "Enter the institution's name.",
     "shortName":    "Short name",
     "shortNamePlaceholder": "UDo",
-    "shortNameHint": "Shown on phones under the app icon.",
+    "shortNameHint": "Used where space is short, such as the header.",
     "type":         "Type",
     "types": {
       "UNIVERSITY": "University",
@@ -521,6 +528,18 @@
     "primaryHint":  "Buttons, links and the header.",
     "accentColor":  "Accent colour",
     "accentHint":   "Highlights and badges.",
+    "logo":         "Logo",
+    "logoHint":     "PNG, JPEG, WebP or SVG, up to 5 MB. It sits on white, so a logo drawn for a light background works best.",
+    "logoUpload":   "Upload a logo",
+    "logoReplace":  "Replace",
+    "logoRemove":   "Remove",
+    "logoRemoveAsk": "Remove the logo?",
+    "logoKeep":     "Keep it",
+    "logoType":     "Use a PNG, JPEG, WebP or SVG image.",
+    "logoTooBig":   "The logo must be 5 MB or smaller.",
+    "logoUnreadable": "That file could not be read.",
+    "logoFailed":   "The logo was not saved ({{message}}). You can add it in Settings.",
+    "noLogo":       "None yet",
     "colourInvalid": "Use a colour like #1F7454.",
     "lowContrast":  "White text on this colour is hard to read; a darker shade works better.",
     "colours":      "Colours",

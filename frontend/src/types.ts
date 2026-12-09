@@ -52,6 +52,7 @@ export interface Institution {
   email: string | null;
   phone: string | null;
   website: string | null;
+  /** A path on the API's origin: pass it through assetUrl(). */
   logoUrl: string | null;
   primaryColor: string;
   accentColor: string;

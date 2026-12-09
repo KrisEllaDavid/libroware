@@ -4,6 +4,7 @@ import type { Institution, InstitutionType, Prisma, User } from "@prisma/client"
 import { config, normaliseSetupCode } from "../../config.js";
 import type { DbTx } from "../../db.js";
 import { setupPerAddress, tooManyAttempts } from "../../services/attempts.js";
+import { deleteLogo, logoUrl, saveLogo } from "../../services/branding.js";
 import {
   INSTITUTION_ID,
   forgetInstitution,
@@ -277,12 +278,22 @@ export const institutionResolvers = {
       requireAdmin(ctx);
       return updateInstitution(ctx.prisma, libraryRules(input));
     },
+
+    uploadLogo: async (_: unknown, { imageData }: { imageData: string }, ctx: Ctx) => {
+      requireAdmin(ctx);
+      await saveLogo(imageData);
+      return updateInstitution(ctx.prisma, { logoUpdatedAt: new Date() });
+    },
+
+    removeLogo: async (_: unknown, __: unknown, ctx: Ctx) => {
+      requireAdmin(ctx);
+      await deleteLogo();
+      return updateInstitution(ctx.prisma, { logoUpdatedAt: null });
+    },
   },
 
   Institution: {
     configured: (parent: Institution) => parent.setupCompletedAt !== null,
-    // The logo upload arrives with the branding settings; until then there is none.
-    logoUrl: (parent: Institution) =>
-      parent.logoUpdatedAt ? `/files/branding/logo.png?v=${parent.logoUpdatedAt.getTime()}` : null,
+    logoUrl: (parent: Institution) => (parent.logoUpdatedAt ? logoUrl(parent.logoUpdatedAt) : null),
   },
 };

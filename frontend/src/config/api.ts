@@ -32,3 +32,13 @@ export function getApiUrl(): string {
   // 4. Standard web build — use relative path (proxied by Nginx)
   return WEB_RELATIVE;
 }
+
+/**
+ * A path the API serves (/files/...) as a URL this app can load. The web app
+ * shares the API's origin, so the path is enough; the desktop app loads its
+ * pages from disk and needs the server's address in front.
+ */
+export function assetUrl(path: string): string {
+  const api = getApiUrl();
+  return /^https?:\/\//i.test(api) ? new URL(path, api).toString() : path;
+}

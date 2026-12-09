@@ -1,15 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { assetUrl } from '../../config/api';
 import {
   useInstitution,
+  useRemoveLogo,
   useUpdateInstitutionProfile,
   useUpdateLibraryRules,
+  useUploadLogo,
 } from '../../context/InstitutionContext';
 import { useToast } from '../../context/ToastContext';
 import { Button, Card, CardBody, CardFooter, CardHeader, PageHeader, SectionLabel, Skeleton } from '../ui';
 import {
   FineRulesFields,
   HoldHoursField,
+  LogoField,
   type ProfileDraft,
   ProfileFields,
   type RulesDraft,
@@ -31,6 +35,8 @@ const SettingsPage: React.FC = () => {
   const { institution } = useInstitution();
   const [saveProfile, { loading: savingProfile }] = useUpdateInstitutionProfile();
   const [saveRules, { loading: savingRules }] = useUpdateLibraryRules();
+  const [uploadLogo, { loading: uploadingLogo }] = useUploadLogo();
+  const [removeLogo, { loading: removingLogo }] = useRemoveLogo();
   const [profile, setProfile] = useState<ProfileDraft | null>(null);
   const [rules, setRules] = useState<RulesDraft | null>(null);
   const [showProfileErrors, setShowProfileErrors] = useState(false);
@@ -57,10 +63,10 @@ const SettingsPage: React.FC = () => {
   const profileDirty = !same(profile, toProfileDraft(institution));
   const rulesDirty = !same(rules, toRulesDraft(institution));
 
-  const run = async (save: () => Promise<unknown>) => {
+  const run = async (save: () => Promise<unknown>, done = t('settings.saved', 'Settings saved')) => {
     try {
       await save();
-      addToast(t('settings.saved', 'Settings saved'), 'success');
+      addToast(done, 'success');
     } catch (e) {
       addToast((e as Error).message, 'error');
     }
@@ -102,6 +108,27 @@ const SettingsPage: React.FC = () => {
           }}
           onSave={onSaveProfile}
         />
+      </Card>
+
+      <Card>
+        <CardHeader
+          title={t('wizard.logo', 'Logo')}
+          description={t(
+            'settings.logoDescription',
+            'Shown beside Libroware in the header and on the sign-in page. Saved as soon as you choose it.'
+          )}
+        />
+        <CardBody>
+          <LogoField
+            src={institution.logoUrl ? assetUrl(institution.logoUrl) : null}
+            busy={uploadingLogo || removingLogo}
+            confirmRemove
+            onPick={(imageData) =>
+              run(() => uploadLogo({ variables: { imageData } }), t('settings.logoSaved', 'Logo updated'))
+            }
+            onRemove={() => run(() => removeLogo(), t('settings.logoRemoved', 'Logo removed'))}
+          />
+        </CardBody>
       </Card>
 
       <Card>

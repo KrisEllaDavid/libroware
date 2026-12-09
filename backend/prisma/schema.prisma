@@ -213,7 +213,7 @@ model Institution {
   /// browsers fetch a new logo instead of showing a cached one.
   logoUpdatedAt        DateTime?
   primaryColor         String          @default("#1F7454")
-  accentColor          String          @default("#D97706")
+  accentColor          String          @default("#554485")
   defaultLanguage      String          @default("fr")
 
   // ── Library rules ──

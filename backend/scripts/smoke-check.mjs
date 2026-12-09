@@ -6,6 +6,8 @@
  *
  * Creates two member accounts and one book, exercises them, then deletes them.
  * It switches fines off and on to test both, then puts the library rules back.
+ * Without a logo set, it uploads one and removes it again; an institution's own
+ * logo is left alone.
  * It also needs DATABASE_URL (read from .env) to backdate one loan, which is
  * the only way to test a late return without waiting for a real due date.
  * Development and staging databases only.
@@ -60,7 +62,7 @@ async function login(email, password) {
 }
 
 const stamp = Date.now();
-const created = { users: [], books: [], restoreRules: null };
+const created = { users: [], books: [], restoreRules: null, removeLogo: null };
 
 async function main() {
   const health = await fetch(API_URL.replace(/\/graphql$/, "/health")).then((r) => r.json());
@@ -164,6 +166,49 @@ async function main() {
   check("a member cannot change the library rules", code(memberRules) === "FORBIDDEN", JSON.stringify(memberRules));
   const badRate = await setRules({ fineRatePerDay: -5 });
   check("a negative daily fine is refused", code(badRate) === "BAD_USER_INPUT", JSON.stringify(badRate));
+
+  // ── Logo: admin-only, stored as a trimmed PNG ────────────────────────────
+  const origin = API_URL.replace(/\/graphql$/, "");
+  // A disc off-centre on a wide canvas, with a script that must never reach a browser.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><script>alert(1)</script><circle cx="40" cy="40" r="30" fill="#1F4E8C"/></svg>`;
+  const svgData = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+  const uploadLogo = (imageData, token = admin.token) =>
+    gql(`mutation L($d: String!) { uploadLogo(imageData: $d) { logoUrl } }`, { d: imageData }, token);
+
+  const memberLogo = await uploadLogo(svgData, s1.token);
+  check("a member cannot change the logo", code(memberLogo) === "FORBIDDEN", JSON.stringify(memberLogo));
+  const junk = await uploadLogo(`data:image/png;base64,${Buffer.from("not an image").toString("base64")}`);
+  check("a file that is not an image is refused as a logo", code(junk) === "BAD_USER_INPUT", JSON.stringify(junk));
+
+  const hadLogo = (await gql(`{ institution { logoUrl } }`)).data?.institution?.logoUrl;
+  if (hadLogo) {
+    results.push("SKIP  logo upload (this institution has its own logo, which is left alone)");
+  } else {
+    created.removeLogo = () => gql(`mutation { removeLogo { logoUrl } }`, {}, admin.token);
+    const up = await uploadLogo(svgData);
+    const urls = up.data?.uploadLogo;
+    const logo = urls ? await fetch(origin + urls.logoUrl) : null;
+    const png = logo?.ok ? Buffer.from(await logo.arrayBuffer()) : Buffer.alloc(0);
+    const isPng = logo?.headers.get("content-type") === "image/png" && png.subarray(1, 4).toString() === "PNG";
+    check("an SVG logo is served only as a PNG", isPng, JSON.stringify({ upload: up, status: logo?.status }));
+    // PNG header: width at byte 16, height at 20. Trimmed to the disc, it is square.
+    check("the logo is trimmed to its content", isPng && png.readUInt32BE(16) === png.readUInt32BE(20), isPng ? `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}` : "");
+
+    // The installed app stays Libroware: the logo is the institution's, not the app's.
+    const manifest = await fetch(`${origin}/manifest.webmanifest`).then((r) => r.json());
+    check(
+      "the app manifest keeps Libroware's name and icons, in the institution's colour",
+      manifest.name === "Libroware" &&
+        /^#[0-9A-F]{6}$/.test(manifest.theme_color) &&
+        manifest.icons?.every((i) => !i.src.startsWith("/files/")),
+      JSON.stringify(manifest),
+    );
+
+    const removed = await created.removeLogo();
+    created.removeLogo = null;
+    const gone = urls ? (await fetch(origin + urls.logoUrl)).status : 0;
+    check("removing the logo deletes its files", removed.data?.removeLogo?.logoUrl === null && gone === 404, JSON.stringify({ removed, gone }));
+  }
 
   // ── Loans: access rules, late fines, reservations ────────────────────────
   const due = new Date(Date.now() + 7 * 86_400_000).toISOString();
@@ -278,6 +323,7 @@ async function main() {
 async function cleanup() {
   // Through the API, which caches the settings.
   if (created.restoreRules) await created.restoreRules();
+  if (created.removeLogo) await created.removeLogo();
   // Direct deletes: the checks above are what is being tested, not deletion.
   for (const id of created.users) {
     await prisma.notification.deleteMany({ where: { userId: id } });

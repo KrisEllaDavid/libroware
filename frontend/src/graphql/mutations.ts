@@ -289,6 +289,20 @@ export const UPDATE_INSTITUTION_PROFILE = gql`
   ${INSTITUTION_FIELDS}
 `;
 
+export const UPLOAD_LOGO = gql`
+  mutation UploadLogo($imageData: String!) {
+    uploadLogo(imageData: $imageData) { ...InstitutionFields }
+  }
+  ${INSTITUTION_FIELDS}
+`;
+
+export const REMOVE_LOGO = gql`
+  mutation RemoveLogo {
+    removeLogo { ...InstitutionFields }
+  }
+  ${INSTITUTION_FIELDS}
+`;
+
 export const UPDATE_LIBRARY_RULES = gql`
   mutation UpdateLibraryRules($input: LibraryRulesInput!) {
     updateLibraryRules(input: $input) { ...InstitutionFields }

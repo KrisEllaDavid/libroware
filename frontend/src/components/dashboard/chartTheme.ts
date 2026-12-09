@@ -27,24 +27,26 @@ export interface ChartTheme {
   tick: { fontSize: number; fill: string };
 }
 
-/** Ordered so adjacent slices in a pie never land on neighbouring hues. */
-export const SERIES = [
-  "#1F7454", // brand
-  "#2B5B8F", // blue
-  "#C9822A", // amber
-  "#6A57A3", // purple
-  "#A73B34", // red
-  "#55A682", // light brand
-  "#598FC4", // light blue
-  "#85501C", // deep amber
-];
-
-export const BRAND = "#1F7454";
-export const BRAND_LIGHT = "#55A682";
+// Brand and accent follow the institution's colours: SVG attributes and inline
+// styles both resolve CSS variables, so Recharts can take these as they are.
+export const BRAND = "rgb(var(--brand-600))";
+export const BRAND_LIGHT = "rgb(var(--brand-400))";
 export const BLUE = "#2B5B8F";
 export const AMBER = "#C9822A";
 export const RED = "#A73B34";
-export const PURPLE = "#6A57A3";
+export const PURPLE = "rgb(var(--accent-500))";
+
+/** Ordered so adjacent slices in a pie never land on neighbouring hues. */
+export const SERIES = [
+  BRAND,
+  BLUE,
+  AMBER,
+  PURPLE,
+  RED,
+  BRAND_LIGHT,
+  "#598FC4", // light blue
+  "#85501C", // deep amber
+];
 
 const read = (name: string, fallback: string): string => {
   if (typeof window === "undefined") return fallback;

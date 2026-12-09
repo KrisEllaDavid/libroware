@@ -140,12 +140,13 @@ Wizard steps:
 4. **Administrator account.**
 5. **Review and finish.**
 
-**Branding everywhere.** A public `institution` query; CSS variables (shadcn tokens) built from the
-colours; PWA icons (192, 512, maskable, apple-touch, favicon) generated from the logo with
-`sharp`; a dynamic `/manifest.webmanifest` served by the API (name, short name, theme colour);
-page title, login and splash screens, emails, QR labels, printed credential slips, PDF watermark.
-Everything stays editable later in **Settings → Institution**. The hardcoded
-"Congo-Cameroon Interstate University" text is removed.
+**Branding inside the app [D5].** The app is Libroware: its name, logo, icons, page title and
+installed-app name never change. Each install belongs to an institution, whose **logo and
+colours** appear inside it: the logo and name beside Libroware's mark in the header and on the
+sign-in page, the name under Libroware on the splash, and the colours across buttons, links,
+the header and charts (CSS variables built from the two colours). Later: emails, QR labels,
+printed credential slips, PDF watermark. Everything stays editable in **Settings**. The
+hardcoded "Congo-Cameroon Interstate University" text is removed.
 
 **Fines are optional.** Many institutions don't charge them. With fines off (the default for a
 new install), late returns record no fine, and the app shows nothing about them: no Fines tabs,
@@ -163,7 +164,12 @@ Progress:
       `install.sh` prints the code instead of creating an administrator. Identity, contact details,
       colours (with a contrast warning), default language and library rules; the same fields
       under **Admin → Settings**. Tested in Chrome on a fresh install and on an upgraded one.
-- [ ] Identity and branding (logo, colours, icons, manifest).
+- [x] Branding: colour ramps generated from the two colours at runtime (Tailwind reads CSS
+      variables, so every `emerald`/`purple` class follows them, charts and artwork included);
+      logo upload (PNG, JPEG, WebP, SVG; stored as a trimmed PNG with `sharp`, never served
+      as uploaded) in the wizard and in **Settings**; the institution's logo and name beside
+      Libroware's in the header and on the sign-in page; `/manifest.webmanifest` served by the
+      API (Libroware's name and icons, the institution's theme colour and language).
 - [ ] Patron categories and loan rules.
 
 ## 6. Phase 3 & 4: Storage, e-books and imports
@@ -272,6 +278,10 @@ Settled 2026-12-08.
   password must be changed at first login, it **expires** after a configurable number of days
   if unused, and logins are rate-limited. Credentials can be printed as branded slips or
   exported to CSV for distribution.
+
+- **[D5] Libroware stays Libroware** (settled 2026-12-09). The app's name and logo are never
+  replaced; an install belongs to an institution, which adds its own logo and colours inside
+  the app, shown beside Libroware's.
 
 ## 11. How we work
 
