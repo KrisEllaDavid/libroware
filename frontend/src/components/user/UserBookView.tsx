@@ -5,7 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { CREATE_RESERVATION, CREATE_BORROW, CREATE_REVIEW, UPDATE_REVIEW, DELETE_REVIEW } from '../../graphql/mutations';
-import { BOOK_REVIEWS, GET_BOOK_BY_ISBN_FULL } from '../../graphql/queries';
+import { BOOK_REVIEWS, GET_BOOK_BY_ISBN_FULL, GET_LOAN_ALLOWANCE } from '../../graphql/queries';
+import type { LoanRule, MemberCategory } from '../../types';
 import { useOfflineMutation } from '../../offline/useOfflineMutation';
 import { adjustBookAvailable } from '../../offline/cacheUpdates';
 import { fmtShort } from '../../utils/date';
@@ -246,22 +247,12 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
   const { user } = useAuth();
   const { addToast } = useToast();
 
-  const getDueDate = (days = 7) => {
-    const date = new Date();
-    date.setDate(date.getDate() + days);
-    return date.toISOString().split('T')[0];
-  };
-
-  const getMinDate = () => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    return tomorrow.toISOString().split('T')[0];
-  };
-
-  const getMaxDate = () => {
-    const twoWeeks = new Date();
-    twoWeeks.setDate(twoWeeks.getDate() + 14);
-    return twoWeeks.toISOString().split('T')[0];
+  /** The calendar day `offset` days from today, as a date input holds it (local, not UTC). */
+  const localDay = (offset: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + offset);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   };
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -271,11 +262,27 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
   const [note, setNote] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [submitError, setSubmitError] = useState('');
-  const [selectedDueDate, setSelectedDueDate] = useState<Date>(new Date(getDueDate(7)));
+  /** The return date the member picked; until they pick one, the end of their loan period. */
+  const [pickedDue, setPickedDue] = useState<string | null>(null);
   const [showScanPanel, setShowScanPanel] = useState(false);
   const [scanError, setScanError] = useState('');
 
   const { loading, error, data, refetch } = useQuery(GET_BOOKS);
+
+  // Their category's loan rule, and how many books they already hold against it.
+  const { data: allowanceData, refetch: refetchAllowance } = useQuery<{
+    user: { id: string; category: MemberCategory; heldLoanCount: number; loanRule: LoanRule } | null;
+  }>(GET_LOAN_ALLOWANCE, {
+    variables: { id: user?.id },
+    skip: !user?.id,
+    fetchPolicy: 'cache-and-network',
+  });
+  const allowance = allowanceData?.user ?? null;
+  const loanDays = allowance?.loanRule.loanDays ?? 14;
+  const minDue = localDay(1);
+  const maxDue = localDay(loanDays);
+  const dueValue = pickedDue && pickedDue >= minDue && pickedDue <= maxDue ? pickedDue : maxDue;
+  const atLimit = allowance ? allowance.heldLoanCount >= allowance.loanRule.maxLoans : false;
 
   // ISBN lookup for scan — only fires when scannedIsbn is set
   const [scannedIsbn, setScannedIsbn] = useState('');
@@ -335,6 +342,7 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
       setBorrowType('BORROW');
       setNote('');
       refetch();
+      refetchAllowance();
     },
     onError: (error: any) => { setSubmitError(error.message); },
     onQueued: () => {
@@ -403,17 +411,18 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
     setBorrowType(type);
     setShowModal(true);
     setSubmitError('');
-    setSelectedDueDate(new Date(getDueDate(7)));
+    setPickedDue(null);
   };
 
   const handleSubmit = () => {
     if (!user?.id || !selectedBook) return;
+    // Due at the end of the chosen day (today, to read in the library).
     const dueDate = new Date();
     if (borrowType === 'BORROW') {
-      dueDate.setTime(selectedDueDate.getTime());
-    } else {
-      dueDate.setHours(23, 59, 59, 999);
+      const [y, m, d] = dueValue.split('-').map(Number) as [number, number, number];
+      dueDate.setFullYear(y, m - 1, d);
     }
+    dueDate.setHours(23, 59, 59, 999);
     createBorrow({ variables: { input: { userId: user.id, bookId: selectedBook.id, note: note.trim() || undefined, dueDate: dueDate.toISOString() } } });
   };
 
@@ -664,10 +673,19 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
               : t('reservations.borrow')
           }
           onConfirm={handleSubmit}
+          confirmDisabled={atLimit}
         >
-          <Alert tone="warning" className="mb-4">
-            {t('browseBooks.approvalNotice')}
-          </Alert>
+          {allowance && atLimit ? (
+            <Alert tone="danger" className="mb-4">
+              {allowance.loanRule.maxLoans === 0
+                ? t('browseBooks.borrowClosed')
+                : t('browseBooks.atLimit', { count: allowance.heldLoanCount })}
+            </Alert>
+          ) : (
+            <Alert tone="warning" className="mb-4">
+              {t('browseBooks.approvalNotice')}
+            </Alert>
+          )}
 
           <div className="flex flex-col gap-5 sm:flex-row">
             <div className="mx-auto w-32 shrink-0 sm:mx-0 sm:w-40">
@@ -753,14 +771,20 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
                   <input
                     type="date"
                     id="dueDate"
-                    value={selectedDueDate.toISOString().split('T')[0]}
-                    onChange={(e) => setSelectedDueDate(new Date(e.target.value))}
+                    value={dueValue}
+                    onChange={(e) => setPickedDue(e.target.value || null)}
                     className="input"
-                    min={getMinDate()}
-                    max={getMaxDate()}
+                    min={minDue}
+                    max={maxDue}
                   />
                   <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
-                    {t('browseBooks.borrowPeriodHint')}
+                    {t('browseBooks.loanPeriodHint', { days: t('loans.days', { count: loanDays }) })}
+                    {allowance &&
+                      !atLimit &&
+                      ` ${t('browseBooks.loanHeld', {
+                        held: allowance.heldLoanCount,
+                        max: allowance.loanRule.maxLoans,
+                      })}`}
                   </p>
                 </div>
               )}

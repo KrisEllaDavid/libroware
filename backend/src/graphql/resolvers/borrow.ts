@@ -1,4 +1,4 @@
-import type { Book, Borrow, BorrowStatus, Fine, Prisma, User } from "@prisma/client";
+import type { Book, Borrow, BorrowStatus, Fine, MemberCategory, Prisma, User } from "@prisma/client";
 import type { Db, DbTx } from "../../db.js";
 import {
   type Ctx,
@@ -12,10 +12,18 @@ import {
   userError,
 } from "../context.js";
 import { formatMoney, getInstitution } from "../../services/institution.js";
+import { HELD_STATUSES, dueAfter, getLoanRule } from "../../services/loanRules.js";
 import { recordLateFine } from "./fine.js";
 import { createNotification, createNotificationsForStaff } from "./notification.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+const PLURAL: Record<MemberCategory, string> = {
+  STUDENT: "students",
+  TEACHER: "teachers",
+  STAFF: "staff",
+  VISITOR: "visitors",
+};
 
 const withUserAndBook = { user: true, book: { include: { authors: true } } } as const;
 
@@ -152,8 +160,29 @@ export const borrowResolvers = {
       const staff = isStaff(viewer.role);
 
       return ctx.prisma.$transaction(async (tx) => {
+        // One person's checkouts take turns, so two at once cannot both slip under the limit.
+        await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${input.userId} FOR UPDATE`;
         const user = await tx.user.findUnique({ where: { id: input.userId } });
         if (!user || user.deletedAt) throw userError("User not found");
+
+        // The rules of their category: how many books at once, and for how long.
+        const rule = await getLoanRule(tx, user.category);
+        const held = await tx.borrow.count({ where: { userId: user.id, status: { in: HELD_STATUSES } } });
+        if (held >= rule.maxLoans) {
+          if (rule.maxLoans === 0) {
+            throw userError(staff ? `Loans are not open to ${PLURAL[user.category]}` : "Borrowing is not open to your category: ask at the desk");
+          }
+          throw userError(
+            staff
+              ? `${user.firstName} ${user.lastName} already has ${held} books, the most ${PLURAL[user.category]} may hold`
+              : `You already have ${held} books out or requested, the most you may hold at once`,
+          );
+        }
+        // Members choose a date within their loan period (a day's slack for time
+        // zones); the desk may set any date.
+        if (!staff && dueDate > dueAfter(rule.loanDays + 1)) {
+          throw userError(`Choose a return date within ${rule.loanDays} days`);
+        }
 
         const book = await tx.book.findUnique({ where: { id: input.bookId } });
         if (!book || book.deletedAt) throw userError("Book not found");
@@ -210,9 +239,57 @@ export const borrowResolvers = {
         data.dueDate = parseFutureDate(input.dueDate, "New due date must be in the future");
         // Extending an overdue loan puts it back in good standing.
         if (borrow.status === "OVERDUE" && input.status == null) data.status = "BORROWED";
+        // A later date from the desk is a renewal too, and counts as one.
+        if (data.dueDate > borrow.dueDate) data.renewals = { increment: 1 };
       }
 
       return ctx.prisma.borrow.update({ where: { id }, data, include: { user: true, book: true } });
+    },
+
+    /**
+     * Renews a loan by the borrower's loan period, from its due date (or from
+     * today, if that has passed). Members may renew their own loans while it is
+     * not overdue, nobody is waiting for the book and renewals remain; the desk
+     * may renew any loan.
+     */
+    renewBorrow: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
+      const viewer = requireUser(ctx);
+      const staff = isStaff(viewer.role);
+      return ctx.prisma.$transaction(async (tx) => {
+        const borrow = await lockBorrow(tx, id);
+        if (!borrow || (!staff && borrow.userId !== viewer.userId)) {
+          if (!staff) throw forbidden();
+          throw userError("Loan not found");
+        }
+        if (borrow.status === "PENDING_APPROVAL") throw userError("This request has not been approved yet");
+        if (borrow.status === "RETURNED") throw userError("This book has already been returned");
+
+        const user = await tx.user.findUniqueOrThrow({ where: { id: borrow.userId } });
+        const rule = await getLoanRule(tx, user.category);
+        const now = new Date();
+        if (!staff) {
+          if (borrow.dueDate < now) throw userError("This loan is overdue: return the book, or ask at the desk");
+          if (borrow.renewals >= rule.maxRenewals) {
+            throw userError(
+              rule.maxRenewals === 0
+                ? "Loans cannot be renewed in your category"
+                : `This loan has been renewed ${borrow.renewals === 1 ? "once" : `${borrow.renewals} times`}, the most allowed`,
+            );
+          }
+          const waiting = await tx.reservation.count({ where: { bookId: borrow.bookId, status: "PENDING" } });
+          if (waiting > 0) throw userError("Someone is waiting for this book, so it cannot be renewed");
+        }
+
+        return tx.borrow.update({
+          where: { id },
+          data: {
+            dueDate: dueAfter(rule.loanDays, borrow.dueDate > now ? borrow.dueDate : now),
+            renewals: { increment: 1 },
+            status: "BORROWED",
+          },
+          include: withUserAndBook,
+        });
+      });
     },
 
     approveBorrow: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {

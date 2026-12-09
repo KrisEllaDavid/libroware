@@ -86,6 +86,7 @@ export const INSTITUTION_FIELDS = gql`
     configured name shortName type address email phone website logoUrl
     primaryColor accentColor defaultLanguage
     finesEnabled fineRatePerDay currency reservationHoldHours
+    loanRules { category loanDays maxLoans maxRenewals }
   }
 `;
 
@@ -171,6 +172,21 @@ export const SEARCH_MEMBERS = gql`
       profilePicture
       overdueBorrowCount
       outstandingFines
+      category
+      heldLoanCount
+      loanRule { category loanDays maxLoans maxRenewals }
+    }
+  }
+`;
+
+/** A member's loan rule, and how many books they hold against it. */
+export const GET_LOAN_ALLOWANCE = gql`
+  query GetLoanAllowance($id: ID!) {
+    user(id: $id) {
+      id
+      category
+      heldLoanCount
+      loanRule { category loanDays maxLoans maxRenewals }
     }
   }
 `;

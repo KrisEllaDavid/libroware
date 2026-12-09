@@ -13,6 +13,7 @@ import { Button, Card, CardBody, CardFooter, CardHeader, PageHeader, SectionLabe
 import {
   FineRulesFields,
   HoldHoursField,
+  LoanRulesFields,
   LogoField,
   type ProfileDraft,
   ProfileFields,
@@ -134,10 +135,20 @@ const SettingsPage: React.FC = () => {
       <Card>
         <CardHeader
           title={t('settings.rulesTitle', 'Library rules')}
-          description={t('settings.rulesDescription', 'Late fines and reservations.')}
+          description={t('settings.rulesDescription', 'Loans, late fines and reservations.')}
         />
         <CardBody className="space-y-6">
           <section className="space-y-3">
+            <SectionLabel>{t('settings.loansTitle', 'Loans')}</SectionLabel>
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              {t(
+                'settings.loansDescription',
+                'Books at once counts requests still waiting for approval. A renewal gives another loan period: members renew from their loans while nobody is waiting for the book, and the desk can extend any loan. Set books at once to 0 to close borrowing to a group.'
+              )}
+            </p>
+            <LoanRulesFields draft={rules} onChange={setRules} />
+          </section>
+          <section className="space-y-3 border-t border-gray-100 pt-6 dark:border-gray-800">
             <SectionLabel>{t('settings.finesTitle', 'Late fines')}</SectionLabel>
             <p className="text-sm text-gray-500 dark:text-gray-400">
               {t(

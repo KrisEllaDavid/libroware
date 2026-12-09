@@ -9,6 +9,7 @@ import {
 } from "../../services/attempts.js";
 import { deleteAvatar, isStoredAvatar } from "../../services/avatars.js";
 import { getInstitution } from "../../services/institution.js";
+import { HELD_STATUSES, getLoanRule } from "../../services/loanRules.js";
 import {
   type MemberRecordInput,
   STAFF_ONLY_FIELDS,
@@ -377,10 +378,15 @@ export const userResolvers = {
   User: {
     ...privateFieldResolvers,
 
+    loanRule: (parent: User, _: unknown, ctx: Ctx) => getLoanRule(ctx.prisma, parent.category),
+
     borrowedBooks: (parent: User, _: unknown, ctx: Ctx) =>
       ctx.prisma.borrow.findMany({ where: { userId: parent.id } }),
 
     requiresPasswordChange: (parent: User) => parent.requiresPasswordChange ?? false,
+
+    heldLoanCount: (parent: User, _: unknown, ctx: Ctx) =>
+      ctx.prisma.borrow.count({ where: { userId: parent.id, status: { in: HELD_STATUSES } } }),
 
     activeBorrowCount: (parent: User, _: unknown, ctx: Ctx) =>
       ctx.prisma.borrow.count({

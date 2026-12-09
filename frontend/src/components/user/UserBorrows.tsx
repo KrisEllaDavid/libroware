@@ -1,9 +1,10 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useMutation } from "@apollo/client";
-import { fmtShort } from "../../utils/date";
-import { RETURN_BOOK, CANCEL_BORROW_REQUEST } from "../../graphql/mutations";
-import { USER_BORROWS } from "../../graphql/queries";
+import { useMutation, useQuery } from "@apollo/client";
+import { daysUntil, fmtShort } from "../../utils/date";
+import { RETURN_BOOK, CANCEL_BORROW_REQUEST, RENEW_BORROW } from "../../graphql/mutations";
+import { GET_LOAN_ALLOWANCE, USER_BORROWS } from "../../graphql/queries";
+import type { LoanRule } from "../../types";
 import { useToast } from "../../context/ToastContext";
 import { useOfflineMutation } from "../../offline/useOfflineMutation";
 import { useQueuedMutations } from "../../offline/useQueuedMutations";
@@ -37,6 +38,8 @@ interface UserBorrowsProps {
     dueDate: string;
     returnedAt: string | null;
     status: string;
+    /** Times the loan has been renewed, by the member or the desk. */
+    renewals: number;
   }[];
   loading: boolean;
   error: any;
@@ -55,7 +58,32 @@ const UserBorrows: React.FC<UserBorrowsProps> = ({
   const [searchTerm, setSearchTerm] = useState("");
   const [returningBorrowId, setReturningBorrowId] = useState<string | null>(null);
   const [cancellingBorrowId, setCancellingBorrowId] = useState<string | null>(null);
+  const [renewingBorrowId, setRenewingBorrowId] = useState<string | null>(null);
   const { addToast } = useToast();
+
+  // Their category's rule says how many times a loan may be renewed.
+  const { data: allowance } = useQuery<{ user: { id: string; loanRule: LoanRule } | null }>(GET_LOAN_ALLOWANCE, {
+    variables: { id: userId },
+    skip: !userId,
+  });
+  const maxRenewals = allowance?.user?.loanRule.maxRenewals ?? 0;
+
+  // The new due date comes back on the loan itself, so the card updates in place.
+  const [renewBorrow] = useMutation(RENEW_BORROW, {
+    onCompleted: (d: { renewBorrow: { dueDate: string } }) => {
+      setRenewingBorrowId(null);
+      addToast(t("userBorrows.renewed", { date: fmtShort(d.renewBorrow.dueDate) }), "success");
+    },
+    onError: (error: any) => {
+      setRenewingBorrowId(null);
+      addToast(error.message, "error");
+    },
+  });
+
+  const handleRenew = (borrowId: string) => {
+    setRenewingBorrowId(borrowId);
+    renewBorrow({ variables: { id: borrowId } });
+  };
 
   const queuedReturns = useQueuedMutations("RETURN_BOOK");
 
@@ -137,9 +165,6 @@ const UserBorrows: React.FC<UserBorrowsProps> = ({
     );
   }
 
-  /** Days until (positive) or past (negative) the due date. */
-  const daysLeft = (due: string) =>
-    Math.ceil((new Date(due).getTime() - Date.now()) / 86_400_000);
 
   return (
     <Card>
@@ -202,8 +227,16 @@ const UserBorrows: React.FC<UserBorrowsProps> = ({
               const isPending = borrow.status === "PENDING_APPROVAL";
               const isOverdue = borrow.status === "OVERDUE";
               const isReturned = Boolean(borrow.returnedAt);
-              const left = daysLeft(borrow.dueDate);
+              const left = daysUntil(borrow.dueDate);
               const dueSoon = !isReturned && !isPending && left >= 0 && left <= 3;
+              // Overdue loans go back to the desk; the server also turns the
+              // renewal down if someone is waiting for the book.
+              const canRenew =
+                borrow.status === "BORROWED" &&
+                !isReturned &&
+                new Date(borrow.dueDate).getTime() > Date.now() &&
+                borrow.renewals < maxRenewals;
+              const showRenewals = !isPending && (borrow.renewals > 0 || (!isReturned && maxRenewals > 0));
 
               return (
                 <li key={borrow.id} style={{ ['--i' as any]: i }}>
@@ -303,6 +336,18 @@ const UserBorrows: React.FC<UserBorrowsProps> = ({
                           {fmtShort(borrow.dueDate)}
                         </dd>
                       </div>
+                      {showRenewals && (
+                        <div className="col-span-2 flex justify-between gap-2">
+                          <dt className="text-gray-500 dark:text-gray-400">
+                            {t("userBorrows.renewalsLabel")}
+                          </dt>
+                          <dd data-numeric className="font-medium text-gray-700 dark:text-gray-200">
+                            {isReturned
+                              ? borrow.renewals
+                              : t("userBorrows.renewalsValue", { used: borrow.renewals, max: maxRenewals })}
+                          </dd>
+                        </div>
+                      )}
                       {borrow.returnedAt && (
                         <div className="col-span-2 flex justify-between gap-2">
                           <dt className="text-gray-500 dark:text-gray-400">
@@ -329,18 +374,31 @@ const UserBorrows: React.FC<UserBorrowsProps> = ({
                             {t("userBorrows.cancelRequest")}
                           </Button>
                         ) : (
-                          <Button
-                            block
-                            variant="primary"
-                            icon="check"
-                            onClick={() => handleReturnBook(borrow.id)}
-                            disabled={isReturnQueued(borrow.id)}
-                            loading={returningBorrowId === borrow.id}
-                          >
-                            {isReturnQueued(borrow.id)
-                              ? t("userBorrows.returningSync")
-                              : t("userBorrows.returnBook")}
-                          </Button>
+                          <div className="flex gap-2">
+                            {canRenew && (
+                              <Button
+                                block
+                                icon="calendar"
+                                onClick={() => handleRenew(borrow.id)}
+                                disabled={isReturnQueued(borrow.id)}
+                                loading={renewingBorrowId === borrow.id}
+                              >
+                                {t("userBorrows.renew")}
+                              </Button>
+                            )}
+                            <Button
+                              block
+                              variant="primary"
+                              icon="check"
+                              onClick={() => handleReturnBook(borrow.id)}
+                              disabled={isReturnQueued(borrow.id)}
+                              loading={returningBorrowId === borrow.id}
+                            >
+                              {isReturnQueued(borrow.id)
+                                ? t("userBorrows.returningSync")
+                                : t("userBorrows.returnBook")}
+                            </Button>
+                          </div>
                         )}
                       </div>
                     )}

@@ -7,7 +7,9 @@ import { CREATE_BORROW, APPROVE_BORROW, REJECT_BORROW } from "../../graphql/muta
 import { useToast } from "../../context/ToastContext";
 import { useInstitution } from "../../context/InstitutionContext";
 import { fmtDate, isPast, daysPast } from "../../utils/date";
+import type { LoanRule, MemberCategory } from "../../types";
 import {
+  Alert,
   Avatar,
   BookCover,
   Button,
@@ -55,11 +57,12 @@ const GET_ACTIVE_BORROWS = gql`
   query GetActiveBorrows {
     borrows(status: BORROWED) {
       id
-      user { id firstName lastName email }
+      user { id firstName lastName email category loanRule { category loanDays maxRenewals } }
       book { id title isbn authors { name } }
       borrowedAt
       dueDate
       status
+      renewals
     }
   }
 `;
@@ -68,11 +71,12 @@ const GET_ALL_BORROWS = gql`
   query GetAllBorrows {
     borrows {
       id
-      user { id firstName lastName email }
+      user { id firstName lastName email category loanRule { category loanDays maxRenewals } }
       book { id title isbn authors { name } }
       borrowedAt
       dueDate
       status
+      renewals
     }
   }
 `;
@@ -103,11 +107,46 @@ type ApprovalBorrow = {
 
 type ActiveBorrow = {
   id: string;
-  user: { id: string; firstName: string; lastName: string; email: string };
+  user: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+    category: MemberCategory;
+    loanRule: { loanDays: number; maxRenewals: number };
+  };
   book: { id: string; title: string; isbn: string; authors: { name: string }[] };
   borrowedAt: string;
   dueDate: string;
   status: "BORROWED" | "RETURNED" | "OVERDUE";
+  renewals: number;
+};
+
+type CheckoutMember = {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  matricule?: string | null;
+  profilePicture?: string | null;
+  overdueBorrowCount: number;
+  outstandingFines: number;
+  category: MemberCategory;
+  heldLoanCount: number;
+  loanRule: LoanRule;
+};
+
+/** A few lengths to pick from, with the member's own loan period among them. */
+const withPeriod = (period: number | undefined, choices: number[]) =>
+  Array.from(new Set(period ? [period, ...choices] : choices)).sort((a, b) => a - b);
+
+const books = (n: number) => `${n} ${n === 1 ? "book" : "books"}`;
+
+const PLURAL: Record<MemberCategory, string> = {
+  STUDENT: "Students",
+  TEACHER: "Teachers",
+  STAFF: "Staff",
+  VISITOR: "Visitors",
 };
 
 // ── Approval section ──────────────────────────────────────────────────────────
@@ -277,7 +316,7 @@ const PendingRequests: React.FC = () => {
   const [extendDays, setExtendDays] = useState<number>(EXTEND_GRACE_DAYS[0]);
   const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState(false);
   const [memberSearch, setMemberSearch] = useState("");
-  const [selectedMember, setSelectedMember] = useState<{ id: string; firstName: string; lastName: string; email: string; matricule?: string | null; profilePicture?: string | null; overdueBorrowCount: number; outstandingFines: number } | null>(null);
+  const [selectedMember, setSelectedMember] = useState<CheckoutMember | null>(null);
   const [bookSearch, setBookSearch] = useState("");
   const [selectedBook, setSelectedBook] = useState<{ id: string; title: string; available: number } | null>(null);
   const [checkoutDays, setCheckoutDays] = useState<number>(14);
@@ -287,6 +326,14 @@ const PendingRequests: React.FC = () => {
   const { addToast } = useToast();
   const { finesEnabled, formatMoney } = useInstitution();
   const owed = finesEnabled ? selectedMember?.outstandingFines ?? 0 : 0;
+  // Nobody may hold more books than their category allows, the desk included.
+  const memberRule = selectedMember?.loanRule;
+  const memberAtLimit = selectedMember && memberRule ? selectedMember.heldLoanCount >= memberRule.maxLoans : false;
+
+  const chooseMember = (member: CheckoutMember | null) => {
+    setSelectedMember(member);
+    if (member?.loanRule) setCheckoutDays(member.loanRule.loanDays);
+  };
 
   // Primary: only BORROWED status
   const {
@@ -375,7 +422,12 @@ const PendingRequests: React.FC = () => {
   const handleReturn = (borrow: ActiveBorrow) => { setSelectedBorrow(borrow); setIsReturnModalOpen(true); };
   const confirmReturn = () => { if (selectedBorrow) returnBook({ variables: { id: selectedBorrow.id } }); };
 
-  const handleExtend = (borrow: ActiveBorrow) => { setSelectedBorrow(borrow); setExtendDays(EXTEND_GRACE_DAYS[0]); setIsExtendModalOpen(true); };
+  const handleExtend = (borrow: ActiveBorrow) => {
+    setSelectedBorrow(borrow);
+    // A full loan period by default, as a renewal would give.
+    setExtendDays(borrow.user.loanRule?.loanDays ?? EXTEND_GRACE_DAYS[0]);
+    setIsExtendModalOpen(true);
+  };
   const confirmExtend = () => {
     if (!selectedBorrow) return;
     const base = isOverdue(selectedBorrow.dueDate) ? new Date() : new Date(selectedBorrow.dueDate);
@@ -531,6 +583,11 @@ const PendingRequests: React.FC = () => {
                     {late && (
                       <p className="mt-0.5 text-2xs text-red-500">{lateBy} days late</p>
                     )}
+                    {borrow.renewals > 0 && (
+                      <p className="mt-0.5 text-2xs text-gray-400 dark:text-gray-500">
+                        Renewed {borrow.renewals === 1 ? "once" : `${borrow.renewals} times`}
+                      </p>
+                    )}
                   </TD>
 
                   <TD hideBelow="sm">
@@ -641,9 +698,26 @@ const PendingRequests: React.FC = () => {
               <Segmented
                 value={String(extendDays)}
                 onChange={(v) => setExtendDays(Number(v))}
-                options={EXTEND_GRACE_DAYS.map((d) => ({ value: String(d), label: `+${d} days` }))}
+                options={withPeriod(selectedBorrow.user.loanRule?.loanDays, EXTEND_GRACE_DAYS).map((d) => ({
+                  value: String(d),
+                  label: `+${d} days`,
+                }))}
               />
             </div>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              {selectedBorrow.renewals === 0
+                ? "Not renewed yet."
+                : `Renewed ${selectedBorrow.renewals === 1 ? "once" : `${selectedBorrow.renewals} times`} so far.`}{" "}
+              This extension counts as a renewal.
+              {selectedBorrow.user.loanRule &&
+                ` ${PLURAL[selectedBorrow.user.category]} may renew ${
+                  selectedBorrow.user.loanRule.maxRenewals === 0
+                    ? "no times"
+                    : selectedBorrow.user.loanRule.maxRenewals === 1
+                    ? "once"
+                    : `${selectedBorrow.user.loanRule.maxRenewals} times`
+                } on their own.`}
+            </p>
             <p className="rounded-lg bg-gray-50 px-3 py-2.5 text-xs text-gray-600 dark:bg-gray-800/60 dark:text-gray-300">
               New due date:{" "}
               {formatDate((() => {
@@ -665,6 +739,7 @@ const PendingRequests: React.FC = () => {
         cancelText="Cancel"
         onConfirm={confirmCheckout}
         onCancel={resetCheckout}
+        confirmDisabled={memberAtLimit}
         type="form"
         showToast={false}
         size="lg"
@@ -694,8 +769,12 @@ const PendingRequests: React.FC = () => {
                   <p className="break-all text-xs text-gray-500 dark:text-gray-400">
                     {[selectedMember.matricule, selectedMember.email].filter(Boolean).join(" · ")}
                   </p>
-                  {(selectedMember.overdueBorrowCount > 0 || owed > 0) && (
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {memberRule && (
+                        <Tag tone={memberAtLimit ? "danger" : "neutral"} size="sm" icon="books">
+                          {selectedMember.heldLoanCount} of {books(memberRule.maxLoans)}
+                        </Tag>
+                      )}
                       {selectedMember.overdueBorrowCount > 0 && (
                         <Tag tone="danger" size="sm" icon="clock">
                           {selectedMember.overdueBorrowCount} overdue
@@ -706,11 +785,10 @@ const PendingRequests: React.FC = () => {
                           {formatMoney(owed)} owed
                         </Tag>
                       )}
-                    </div>
-                  )}
+                  </div>
                 </div>
                 </div>
-                <Button size="sm" onClick={() => setSelectedMember(null)} className="shrink-0 self-start sm:self-auto">
+                <Button size="sm" onClick={() => chooseMember(null)} className="shrink-0 self-start sm:self-auto">
                   Change
                 </Button>
               </div>
@@ -728,7 +806,7 @@ const PendingRequests: React.FC = () => {
                       <li key={u.id}>
                         <button
                           type="button"
-                          onClick={() => setSelectedMember(u)}
+                          onClick={() => chooseMember(u)}
                           className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-gray-50 dark:hover:bg-gray-800"
                         >
                           <Avatar src={u.profilePicture} firstName={u.firstName} lastName={u.lastName} size="sm" className="shrink-0" />
@@ -746,6 +824,13 @@ const PendingRequests: React.FC = () => {
                   </ul>
                 )}
               </>
+            )}
+            {selectedMember && memberRule && memberAtLimit && (
+              <Alert tone="danger" className="mt-3">
+                {memberRule.maxLoans === 0
+                  ? `${PLURAL[selectedMember.category]} may not borrow under the current loan rules (Settings → Library rules).`
+                  : `${selectedMember.firstName} already holds ${books(selectedMember.heldLoanCount)}, requests included: the most ${PLURAL[selectedMember.category].toLowerCase()} may hold. A book has to come back first.`}
+              </Alert>
             )}
           </div>
 
@@ -804,8 +889,16 @@ const PendingRequests: React.FC = () => {
             <Segmented
               value={String(checkoutDays)}
               onChange={(v) => setCheckoutDays(Number(v))}
-              options={[7, 14, 21, 30].map((d) => ({ value: String(d), label: `${d} days` }))}
+              options={withPeriod(memberRule?.loanDays, [7, 14, 21, 30]).map((d) => ({
+                value: String(d),
+                label: `${d} days`,
+              }))}
             />
+            {selectedMember && memberRule && (
+              <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                {PLURAL[selectedMember.category]} borrow for {memberRule.loanDays} days.
+              </p>
+            )}
           </div>
         </div>
       </Modal>

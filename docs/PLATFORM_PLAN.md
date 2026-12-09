@@ -180,7 +180,15 @@ Progress:
       filters by category and searches by name, matricule or phone; each record opens read-only
       with an Edit button. Photos are kept on the server (`/files/avatars`, cropped square,
       re-encoded), so they work without Cloudinary; the checkout shows them to the desk.
-- [ ] Loan rules per category (loan period, maximum loans, renewals).
+- [x] Loan rules per category (2026-12-09): loan period, books at once and renewals for each
+      member category, set in the wizard and under **Settings → Library rules** (defaults:
+      students 14 days, 3 books, 1 renewal; teachers 30/10/2; staff 21/5/1; visitors 7/1/0;
+      0 books closes borrowing to a group). Requests waiting for approval count towards the
+      limit, and nobody goes over it, the desk included. Members choose a return date within
+      their period and renew from **My Books** while the loan is not overdue and nobody is
+      waiting for the book; the desk can renew or extend any loan, and its extensions count as
+      renewals. The desk's checkout starts from the member's period and shows how many books
+      they hold.
 
 ## 6. Phase 3 & 4: Storage, e-books and imports
 

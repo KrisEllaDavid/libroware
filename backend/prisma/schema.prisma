@@ -100,6 +100,8 @@ model Borrow {
   returnedAt DateTime?
   status     BorrowStatus @default(BORROWED)
   note       String?
+  /// Times the due date was pushed back, by the borrower or by staff.
+  renewals   Int          @default(0)
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
   book       Book         @relation(fields: [bookId], references: [id])
@@ -168,6 +170,19 @@ enum Role {
   USER
   LIBRARIAN
   ADMIN
+}
+
+/// How long, how many and how often each category of member may borrow.
+/// One row per category, created by the migration and edited in Settings.
+model LoanRule {
+  category    MemberCategory @id
+  /// Days from checkout (or renewal) to the due date.
+  loanDays    Int
+  /// Books held at once, requests waiting for approval included. 0: none.
+  maxLoans    Int
+  /// Times one loan may be renewed.
+  maxRenewals Int
+  updatedAt   DateTime       @updatedAt
 }
 
 /// Who someone is to the institution. Their role decides what they can do.

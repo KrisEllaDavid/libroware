@@ -47,6 +47,7 @@ const GET_USER_BORROWS = gql`
       dueDate
       returnedAt
       status
+      renewals
     }
   }
 `;
@@ -194,6 +195,7 @@ const UserDashboard: React.FC = () => {
       dueDate: borrow.dueDate,
       returnedAt: borrow.returnedAt,
       status: borrow.status,
+      renewals: borrow.renewals ?? 0,
     }));
   };
 

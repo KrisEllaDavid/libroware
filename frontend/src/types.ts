@@ -86,6 +86,16 @@ export interface Institution {
   /** ISO 4217 code, e.g. XAF. */
   currency: string;
   reservationHoldHours: number;
+  /** One per member category, in the order students, teachers, staff, visitors. */
+  loanRules: LoanRule[];
+}
+
+/** How long, how many and how often a member category may borrow. */
+export interface LoanRule {
+  category: MemberCategory;
+  loanDays: number;
+  maxLoans: number;
+  maxRenewals: number;
 }
 
 export type NotificationType =

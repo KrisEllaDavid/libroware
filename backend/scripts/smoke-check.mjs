@@ -231,13 +231,25 @@ async function main() {
   check("...and works with it", !!withCurrent.data, message(withCurrent));
 
   // ── Library rules: public to read, admin-only to change ──────────────────
-  const rulesQuery = `{ institution { configured name finesEnabled fineRatePerDay currency } }`;
+  const rulesQuery = `{ institution { configured name finesEnabled fineRatePerDay currency
+    loanRules { category loanDays maxLoans maxRenewals } } }`;
   const publicRules = await gql(rulesQuery);
   check("the institution's settings are readable signed out", typeof publicRules.data?.institution?.finesEnabled === "boolean", JSON.stringify(publicRules));
   const original = publicRules.data.institution;
   const setRules = (input, token = admin.token) =>
-    gql(`mutation U($i: LibraryRulesInput!) { updateLibraryRules(input: $i) { finesEnabled fineRatePerDay } }`, { i: input }, token);
-  created.restoreRules = () => setRules({ finesEnabled: original.finesEnabled, fineRatePerDay: original.fineRatePerDay });
+    gql(
+      `mutation U($i: LibraryRulesInput!) { updateLibraryRules(input: $i) {
+         finesEnabled fineRatePerDay loanRules { category loanDays maxLoans maxRenewals } } }`,
+      { i: input },
+      token,
+    );
+  created.restoreRules = () =>
+    setRules({ finesEnabled: original.finesEnabled, fineRatePerDay: original.fineRatePerDay, loanRules: original.loanRules });
+  check(
+    "every member category has loan rules",
+    ["STUDENT", "TEACHER", "STAFF", "VISITOR"].every((c) => original.loanRules?.some((r) => r.category === c)),
+    JSON.stringify(original.loanRules),
+  );
 
   const status = await gql(`{ setupStatus { configured needsAdmin } }`);
   check("setup status is readable signed out", typeof status.data?.setupStatus?.configured === "boolean", JSON.stringify(status));
@@ -254,6 +266,8 @@ async function main() {
   check("a member cannot change the library rules", code(memberRules) === "FORBIDDEN", JSON.stringify(memberRules));
   const badRate = await setRules({ fineRatePerDay: -5 });
   check("a negative daily fine is refused", code(badRate) === "BAD_USER_INPUT", JSON.stringify(badRate));
+  const badLoan = await setRules({ loanRules: [{ category: "STUDENT", loanDays: 0, maxLoans: 3, maxRenewals: 1 }] });
+  check("a loan period of zero days is refused", code(badLoan) === "BAD_USER_INPUT", JSON.stringify(badLoan));
 
   // ── Logo: admin-only, stored as a trimmed PNG ────────────────────────────
   const origin = API_URL.replace(/\/graphql$/, "");
@@ -406,6 +420,100 @@ async function main() {
     returned === 1 && after.available === 1 && returns.some((r) => message(r) === "Book is already returned"),
     JSON.stringify({ returned, available: after.available, errors: returns.map(message) }),
   );
+
+  // ── Loan rules: period, books at once, renewals ──────────────────────────
+  // m1 is a student; m2 became a visitor above.
+  const rule = (category, loanDays, maxLoans, maxRenewals) => ({ category, loanDays, maxLoans, maxRenewals });
+  const withRules = (...changed) =>
+    original.loanRules.map((r) => changed.find((c) => c.category === r.category) ?? rule(r.category, r.loanDays, r.maxLoans, r.maxRenewals));
+  const rulesSet = await setRules({ loanRules: withRules(rule("STUDENT", 10, 2, 1)) });
+  check(
+    "an admin can change a category's loan rules",
+    rulesSet.data?.updateLibraryRules.loanRules.some((r) => r.category === "STUDENT" && r.loanDays === 10 && r.maxLoans === 2),
+    JSON.stringify(rulesSet),
+  );
+
+  const makeBook = async (n, quantity) => {
+    const r = await gql(
+      `mutation B($i: BookCreateInput!) { createBook(input: $i) { id } }`,
+      { i: { title: `Smoke Loans ${n} ${stamp}`, isbn: `SMOKE${n}${stamp}`, publishedAt: "2020-01-01", pageCount: 10, quantity } },
+      admin.token,
+    );
+    if (!r.data) throw new Error(`createBook failed: ${message(r)}`);
+    created.books.push(r.data.createBook.id);
+    return r.data.createBook.id;
+  };
+  const shelf = await makeBook("A", 5);
+  const single = await makeBook("C", 1);
+  const borrow = (userId, bookId, days, token) =>
+    gql(
+      `mutation L($i: BorrowCreateInput!) { createBorrow(input: $i) { id status dueDate } }`,
+      { i: { userId, bookId, dueDate: new Date(Date.now() + days * 86_400_000).toISOString() } },
+      token,
+    );
+  const renew = (id, token) => gql(`mutation R($id: ID!) { renewBorrow(id: $id) { id dueDate renewals status } }`, { id }, token);
+
+  const tooLong = await borrow(m1.id, shelf, 13, s1.token);
+  check("a member cannot ask for longer than their loan period", code(tooLong) === "BAD_USER_INPUT", JSON.stringify(tooLong));
+
+  const asked = await borrow(m1.id, shelf, 10, s1.token);
+  const loanA = asked.data?.createBorrow;
+  check("...but can within it", loanA?.status === "PENDING_APPROVAL", JSON.stringify(asked));
+  await gql(`mutation A($id: ID!) { approveBorrow(id: $id) { id } }`, { id: loanA?.id }, admin.token);
+
+  const deskLoan = await borrow(m1.id, single, 7, admin.token);
+  const loanC = deskLoan.data?.createBorrow;
+  const third = await borrow(m1.id, shelf, 5, s1.token);
+  check(
+    "a member cannot hold more books than their category allows",
+    loanC?.status === "BORROWED" && code(third) === "BAD_USER_INPUT",
+    JSON.stringify({ deskLoan, third }),
+  );
+  const deskThird = await borrow(m1.id, shelf, 5, admin.token);
+  check("...and the desk cannot lend them more either", code(deskThird) === "BAD_USER_INPUT", JSON.stringify(deskThird));
+  const held = await gql(`query U($id: ID!) { user(id: $id) { heldLoanCount loanRule { maxLoans } } }`, { id: m1.id }, s1.token);
+  check(
+    "members see how many books they hold against their limit",
+    held.data?.user.heldLoanCount === 2 && held.data.user.loanRule.maxLoans === 2,
+    JSON.stringify(held),
+  );
+
+  const renewed = await renew(loanA?.id, s1.token);
+  const gained = (new Date(renewed.data?.renewBorrow.dueDate) - new Date(loanA?.dueDate)) / 86_400_000;
+  check(
+    "a member can renew their loan by one loan period",
+    renewed.data?.renewBorrow.renewals === 1 && gained >= 10 && gained < 11,
+    JSON.stringify({ renewed, gained }),
+  );
+  const again = await renew(loanA?.id, s1.token);
+  check("...only as many times as their category allows", code(again) === "BAD_USER_INPUT", JSON.stringify(again));
+  const notTheirs = await renew(loanA?.id, s2.token);
+  check("a member cannot renew someone else's loan", code(notTheirs) === "FORBIDDEN", JSON.stringify(notTheirs));
+
+  await gql(`mutation R($b: ID!) { createReservation(bookId: $b) { id } }`, { b: single }, s2.token);
+  const waited = await renew(loanC?.id, s1.token);
+  check("a member cannot renew a book someone is waiting for", code(waited) === "BAD_USER_INPUT", JSON.stringify(waited));
+
+  const deskRenew = await renew(loanC?.id, admin.token);
+  const deskExtend = await gql(
+    `mutation U($id: ID!, $i: BorrowUpdateInput!) { updateBorrow(id: $id, input: $i) { renewals } }`,
+    { id: loanC?.id, i: { dueDate: new Date(Date.now() + 40 * 86_400_000).toISOString() } },
+    admin.token,
+  );
+  check(
+    "the desk can renew any loan, and its extensions count as renewals",
+    deskRenew.data?.renewBorrow.renewals === 1 && deskExtend.data?.updateBorrow.renewals === 2,
+    JSON.stringify({ deskRenew, deskExtend }),
+  );
+
+  await prisma.borrow.update({ where: { id: loanA.id }, data: { dueDate: new Date(Date.now() - 86_400_000) } });
+  await setRules({ loanRules: withRules(rule("STUDENT", 10, 2, 5)) });
+  const late = await renew(loanA?.id, s1.token);
+  check("a member cannot renew an overdue loan", code(late) === "BAD_USER_INPUT" && /overdue/.test(message(late)), JSON.stringify(late));
+
+  await setRules({ loanRules: withRules(rule("VISITOR", 7, 0, 0)) });
+  const closed = await borrow(m2.id, shelf, 3, admin.token);
+  check("a category with no books allowed cannot borrow at all", code(closed) === "BAD_USER_INPUT", JSON.stringify(closed));
 }
 
 async function cleanup() {

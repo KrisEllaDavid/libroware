@@ -215,6 +215,12 @@ export const CREATE_BORROW = gql`
   }
 `;
 
+export const RENEW_BORROW = gql`
+  mutation RenewBorrow($id: ID!) {
+    renewBorrow(id: $id) { id dueDate status renewals }
+  }
+`;
+
 export const UPDATE_BORROW = gql`
   mutation UpdateBorrow($id: ID!, $input: BorrowUpdateInput!) {
     updateBorrow(id: $id, input: $input) {

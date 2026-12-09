@@ -6,6 +6,13 @@ import type { DbTx } from "../../db.js";
 import { setupPerAddress, tooManyAttempts } from "../../services/attempts.js";
 import { deleteLogo, logoUrl, saveLogo } from "../../services/branding.js";
 import {
+  type LoanRuleInput,
+  checkLoanRules,
+  forgetLoanRules,
+  getLoanRules,
+  saveLoanRules,
+} from "../../services/loanRules.js";
+import {
   INSTITUTION_ID,
   forgetInstitution,
   getInstitution,
@@ -19,6 +26,7 @@ interface LibraryRulesInput {
   fineRatePerDay?: number | null;
   currency?: string | null;
   reservationHoldHours?: number | null;
+  loanRules?: LoanRuleInput[] | null;
 }
 
 interface InstitutionProfileInput {
@@ -187,6 +195,7 @@ function checkSetupCode(ctx: Ctx, code: string | null | undefined): void {
 
 async function completeSetup(ctx: Ctx, input: CompleteSetupInput) {
   const data = { ...profile(input.profile), ...libraryRules(input.rules) };
+  const loanRules = input.rules.loanRules ? checkLoanRules(input.rules.loanRules) : null;
   await getInstitution(ctx.prisma); // makes sure the row exists before it is locked
 
   // A fresh install proves it is the installer with the setup code and creates
@@ -233,6 +242,7 @@ async function completeSetup(ctx: Ctx, input: CompleteSetupInput) {
       });
     }
 
+    if (loanRules) await saveLoanRules(tx, loanRules);
     const institution = await tx.institution.update({
       where: { id: INSTITUTION_ID },
       data: { ...data, setupCompletedAt: new Date() },
@@ -240,6 +250,7 @@ async function completeSetup(ctx: Ctx, input: CompleteSetupInput) {
     return { institution, user };
   });
   forgetInstitution();
+  forgetLoanRules();
 
   return { institution, auth: user ? startSession(ctx, user) : null };
 }
@@ -274,9 +285,19 @@ export const institutionResolvers = {
       return updateInstitution(ctx.prisma, profile(input));
     },
 
-    updateLibraryRules: (_: unknown, { input }: { input: LibraryRulesInput }, ctx: Ctx) => {
+    updateLibraryRules: async (_: unknown, { input }: { input: LibraryRulesInput }, ctx: Ctx) => {
       requireAdmin(ctx);
-      return updateInstitution(ctx.prisma, libraryRules(input));
+      const data = libraryRules(input);
+      const loanRules = input.loanRules ? checkLoanRules(input.loanRules) : null;
+      if (!loanRules) return updateInstitution(ctx.prisma, data);
+
+      const institution = await ctx.prisma.$transaction(async (tx) => {
+        await saveLoanRules(tx, loanRules);
+        return tx.institution.update({ where: { id: INSTITUTION_ID }, data });
+      });
+      forgetInstitution();
+      forgetLoanRules();
+      return institution;
     },
 
     uploadLogo: async (_: unknown, { imageData }: { imageData: string }, ctx: Ctx) => {
@@ -294,6 +315,7 @@ export const institutionResolvers = {
 
   Institution: {
     configured: (parent: Institution) => parent.setupCompletedAt !== null,
+    loanRules: (_: Institution, __: unknown, ctx: Ctx) => getLoanRules(ctx.prisma),
     logoUrl: (parent: Institution) => (parent.logoUpdatedAt ? logoUrl(parent.logoUpdatedAt) : null),
   },
 };

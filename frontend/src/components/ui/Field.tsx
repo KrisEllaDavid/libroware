@@ -82,6 +82,8 @@ export interface InputProps
   icon?: React.ComponentProps<typeof Icon>["name"];
   /** Node pinned to the trailing edge — a unit, a reveal toggle. */
   trailing?: React.ReactNode;
+  /** Mark the box as wrong without a message under it (one shared message nearby says why). */
+  invalid?: boolean;
   wrapperClassName?: string;
 }
 
@@ -93,6 +95,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
       error,
       icon,
       trailing,
+      invalid,
       required,
       className,
       wrapperClassName,
@@ -103,6 +106,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
   ) => {
     const auto = useId();
     const fieldId = id ?? auto;
+    const bad = Boolean(error) || invalid;
 
     return (
       <Field
@@ -125,11 +129,11 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             ref={ref}
             id={fieldId}
             required={required}
-            aria-invalid={error ? true : undefined}
+            aria-invalid={bad ? true : undefined}
             className={cn(
               CONTROL,
               "h-10",
-              error ? BAD : OK,
+              bad ? BAD : OK,
               icon && "pl-9",
               trailing ? "pr-10" : null,
               className

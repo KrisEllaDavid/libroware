@@ -31,6 +31,16 @@ export const categoryLabel = (t: TFunction, category: MemberCategory, plural = f
     ? t(`members.categoriesPlural.${category}`, { defaultValue: category })
     : t(`members.categories.${category}`, { defaultValue: category });
 
+/** "14 days · up to 3 books · 1 renewal", or that the group may not borrow. */
+export function loanRuleSummary(t: TFunction, loanDays: number, maxLoans: number, maxRenewals: number): string {
+  if (maxLoans === 0) return t('loans.closed', 'No borrowing');
+  return [
+    t('loans.days', { count: loanDays }),
+    t('loans.books', { count: maxLoans }),
+    maxRenewals === 0 ? t('loans.noRenewals', 'no renewals') : t('loans.renewals', { count: maxRenewals }),
+  ].join(' · ');
+}
+
 export const genderLabel = (t: TFunction, gender: Gender) => t(`members.genders.${gender}`, { defaultValue: gender });
 
 export function fieldLabel(t: TFunction, field: CategoryField, category: MemberCategory): string {

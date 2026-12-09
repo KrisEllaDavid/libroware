@@ -9,7 +9,8 @@
 import React, { useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import type { Institution, InstitutionType } from '../../types';
+import type { Institution, InstitutionType, MemberCategory } from '../../types';
+import { CATEGORIES, categoryLabel } from '../members/memberFields';
 import { Button, Checkbox, Icon, Input, Select, cn } from '../ui';
 
 // ── Profile ─────────────────────────────────────────────────────────────────
@@ -374,11 +375,31 @@ export const LogoField: React.FC<{
 /** Currencies offered in the picker; an install already using another keeps it. */
 const CURRENCIES = ['XAF', 'XOF', 'CDF', 'NGN', 'GHS', 'KES', 'RWF', 'MAD', 'ZAR', 'EUR', 'USD', 'GBP'];
 
+export interface LoanRuleDraft {
+  category: MemberCategory;
+  loanDays: string;
+  maxLoans: string;
+  maxRenewals: string;
+}
+
+type LoanRuleField = Exclude<keyof LoanRuleDraft, 'category'>;
+
+/** What the API accepts for each number (it checks the same). */
+const LOAN_LIMITS: Record<LoanRuleField, [number, number]> = {
+  loanDays: [1, 365],
+  maxLoans: [0, 100],
+  maxRenewals: [0, 20],
+};
+
+/** Used only if the API sent no rule for a category, which it always does. */
+const LOAN_FALLBACK = { loanDays: 14, maxLoans: 3, maxRenewals: 1 };
+
 export interface RulesDraft {
   finesEnabled: boolean;
   fineRatePerDay: string;
   currency: string;
   reservationHoldHours: string;
+  loanRules: LoanRuleDraft[];
 }
 
 export const toRulesDraft = (i: Institution): RulesDraft => ({
@@ -386,12 +407,33 @@ export const toRulesDraft = (i: Institution): RulesDraft => ({
   fineRatePerDay: String(i.fineRatePerDay),
   currency: i.currency,
   reservationHoldHours: String(i.reservationHoldHours),
+  loanRules: CATEGORIES.map((category) => {
+    const rule = i.loanRules?.find((r) => r.category === category) ?? LOAN_FALLBACK;
+    return {
+      category,
+      loanDays: String(rule.loanDays),
+      maxLoans: String(rule.maxLoans),
+      maxRenewals: String(rule.maxRenewals),
+    };
+  }),
 });
+
+const loanValueBad = (field: LoanRuleField, value: string) => {
+  const n = Number(value);
+  const [min, max] = LOAN_LIMITS[field];
+  return value.trim() === '' || !Number.isInteger(n) || n < min || n > max;
+};
 
 export function rulesErrors(d: RulesDraft, t: TFunction) {
   const rate = Number(d.fineRatePerDay);
   const hours = Number(d.reservationHoldHours);
+  const badLoan = (field: LoanRuleField) => d.loanRules.some((r) => loanValueBad(field, r[field]));
   return {
+    loanDays: badLoan('loanDays') ? t('settings.loanDaysInvalid', 'A loan period is 1 to 365 days.') : null,
+    maxLoans: badLoan('maxLoans') ? t('settings.maxLoansInvalid', 'Books at once is a whole number from 0 to 100.') : null,
+    maxRenewals: badLoan('maxRenewals')
+      ? t('settings.maxRenewalsInvalid', 'Renewals is a whole number from 0 to 20.')
+      : null,
     // A bad rate only matters while fines are on.
     fineRatePerDay:
       d.finesEnabled && (d.fineRatePerDay.trim() === '' || !Number.isFinite(rate) || rate < 0)
@@ -413,8 +455,96 @@ export function rulesInput(d: RulesDraft) {
     ...(d.fineRatePerDay.trim() !== '' && Number.isFinite(rate) && rate >= 0 && { fineRatePerDay: rate }),
     currency: d.currency,
     reservationHoldHours: Number(d.reservationHoldHours),
+    loanRules: d.loanRules.map((r) => ({
+      category: r.category,
+      loanDays: Number(r.loanDays),
+      maxLoans: Number(r.maxLoans),
+      maxRenewals: Number(r.maxRenewals),
+    })),
   };
 }
+
+/**
+ * One row per member category: how long a loan lasts, how many books they may
+ * hold, how many times they may renew. Stacks into a block per category on a phone.
+ */
+export const LoanRulesFields: React.FC<{ draft: RulesDraft; onChange: (draft: RulesDraft) => void }> = ({
+  draft,
+  onChange,
+}) => {
+  const { t } = useTranslation();
+  const errors = rulesErrors(draft, t);
+  const messages = [errors.loanDays, errors.maxLoans, errors.maxRenewals].filter(Boolean);
+  const columns: Array<{ field: LoanRuleField; label: string; unit?: string }> = [
+    { field: 'loanDays', label: t('settings.loanDays', 'Loan period'), unit: t('settings.daysUnit', 'days') },
+    { field: 'maxLoans', label: t('settings.maxLoans', 'Books at once') },
+    { field: 'maxRenewals', label: t('settings.maxRenewals', 'Renewals') },
+  ];
+  const grid = 'sm:grid-cols-[minmax(0,1fr)_repeat(3,8rem)]';
+
+  const set = (category: MemberCategory, field: LoanRuleField, value: string) =>
+    onChange({
+      ...draft,
+      loanRules: draft.loanRules.map((r) => (r.category === category ? { ...r, [field]: value } : r)),
+    });
+
+  return (
+    <div>
+      <div
+        className={cn('hidden gap-3 pb-2 text-xs font-medium text-gray-500 dark:text-gray-400 sm:grid', grid)}
+        aria-hidden="true"
+      >
+        <span>{t('settings.loanWho', 'Members')}</span>
+        {columns.map((c) => (
+          <span key={c.field}>{c.label}</span>
+        ))}
+      </div>
+      <div className="space-y-4 sm:space-y-0">
+        {draft.loanRules.map((rule) => {
+          const who = categoryLabel(t, rule.category, true);
+          return (
+            <div
+              key={rule.category}
+              className={cn(
+                'grid grid-cols-3 gap-x-3 gap-y-2 sm:items-center sm:border-t sm:border-gray-100 sm:py-2.5 sm:dark:border-gray-800',
+                grid
+              )}
+            >
+              <div className="col-span-3 text-sm font-medium text-gray-900 dark:text-white sm:col-span-1">{who}</div>
+              {columns.map((c) => (
+                <div key={c.field}>
+                  <span className="mb-1 block text-xs text-gray-500 dark:text-gray-400 sm:hidden" aria-hidden="true">
+                    {c.label}
+                  </span>
+                  <Input
+                    type="number"
+                    min={LOAN_LIMITS[c.field][0]}
+                    max={LOAN_LIMITS[c.field][1]}
+                    step="1"
+                    inputMode="numeric"
+                    aria-label={`${who}: ${c.label}`}
+                    value={rule[c.field]}
+                    onChange={(e) => set(rule.category, c.field, e.target.value)}
+                    invalid={loanValueBad(c.field, rule[c.field])}
+                    trailing={
+                      c.unit ? <span className="pr-1 text-xs text-gray-400 dark:text-gray-500">{c.unit}</span> : undefined
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+      {messages.length > 0 && (
+        <p className="mt-3 flex items-start gap-1 text-xs font-medium text-red-600 dark:text-red-400">
+          <Icon name="alert" size={13} className="mt-px shrink-0" />
+          <span>{messages.join(' ')}</span>
+        </p>
+      )}
+    </div>
+  );
+};
 
 function currencyName(code: string, language: string): string {
   try {

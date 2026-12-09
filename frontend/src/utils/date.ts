@@ -33,6 +33,19 @@ export function isPast(value: string | null | undefined): boolean {
   return d ? d < new Date() : false;
 }
 
+/**
+ * Calendar days from today to the date: 0 today, 1 tomorrow, -1 yesterday.
+ * Counts days, not 24-hour spans, so a book due at the end of a day is "due in
+ * 14 days" two weeks ahead, not 15.
+ */
+export function daysUntil(value: string | null | undefined): number {
+  const d = parse(value);
+  if (!d) return 0;
+  const today = new Date();
+  const day = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+  return Math.round((day(d) - day(today)) / 86_400_000);
+}
+
 /** Days since a past date (0 if not past or invalid) */
 export function daysPast(value: string | null | undefined): number {
   const d = parse(value);

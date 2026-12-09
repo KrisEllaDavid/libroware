@@ -7,10 +7,12 @@ import { useAuth } from '../../context/AuthContext';
 import { rememberInstitution, useInstitution, useUploadLogo } from '../../context/InstitutionContext';
 import { useToast } from '../../context/ToastContext';
 import type { Institution, User } from '../../types';
+import { categoryLabel, loanRuleSummary } from '../members/memberFields';
 import { Alert, Button, Card, CardBody, CardFooter, Icon, Input, SectionLabel, cn } from '../ui';
 import {
   FineRulesFields,
   HoldHoursField,
+  LoanRulesFields,
   LogoField,
   ProfileFields,
   hasErrors,
@@ -301,6 +303,16 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
               {step === 'rules' && (
                 <>
                   <section className="space-y-3">
+                    <SectionLabel>{t('settings.loansTitle', 'Loans')}</SectionLabel>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">
+                      {t(
+                        'wizard.loansIntro',
+                        'How long each group keeps a book, how many they may hold, and how many times they may renew. You can change these later in Settings.'
+                      )}
+                    </p>
+                    <LoanRulesFields draft={rules} onChange={setRules} />
+                  </section>
+                  <section className="space-y-3 border-t border-gray-100 pt-5 dark:border-gray-800">
                     <SectionLabel>{t('settings.finesTitle', 'Late fines')}</SectionLabel>
                     <p className="text-sm text-gray-500 dark:text-gray-400">
                       {t(
@@ -406,6 +418,17 @@ const SetupWizard: React.FC<{ needsAdmin: boolean }> = ({ needsAdmin }) => {
                   </ReviewRow>
                   <ReviewRow label={t('wizard.language', 'Default language')} onEdit={() => go('profile')}>
                     {profile.defaultLanguage === 'fr' ? 'Français' : 'English'}
+                  </ReviewRow>
+                  <ReviewRow label={t('settings.loansTitle', 'Loans')} onEdit={() => go('rules')}>
+                    <ul className="space-y-0.5">
+                      {rules.loanRules.map((r) => (
+                        <li key={r.category}>
+                          <span className="font-medium">{categoryLabel(t, r.category, true)}</span>
+                          {' · '}
+                          {loanRuleSummary(t, Number(r.loanDays), Number(r.maxLoans), Number(r.maxRenewals))}
+                        </li>
+                      ))}
+                    </ul>
                   </ReviewRow>
                   <ReviewRow label={t('settings.finesTitle', 'Late fines')} onEdit={() => go('rules')}>
                     {fineSummary}

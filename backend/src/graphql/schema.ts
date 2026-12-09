@@ -36,11 +36,15 @@ type User {
   organisation: String
   "Visitors: the number on the identity document they showed."
   idNumber: String
+  "The loan rules of their category."
+  loanRule: LoanRule!
   borrowedBooks: [Borrow!]!
   createdAt: DateTime!
   updatedAt: DateTime!
   deletedAt: DateTime
   activeBorrowCount: Int!
+  "Books out or waiting for approval: what loanRule.maxLoans limits."
+  heldLoanCount: Int!
   overdueBorrowCount: Int!
   outstandingFines: Float!
 }
@@ -118,6 +122,8 @@ type Borrow {
   status: BorrowStatus!
   note: String
   fine: Fine
+  "Times the due date was pushed back."
+  renewals: Int!
   createdAt: DateTime!
   updatedAt: DateTime!
 }
@@ -198,6 +204,8 @@ type Institution {
   currency: String!
   "How long a reserved copy is held for pickup once it becomes available."
   reservationHoldHours: Int!
+  "One per member category, students first."
+  loanRules: [LoanRule!]!
 }
 
 input LibraryRulesInput {
@@ -205,6 +213,26 @@ input LibraryRulesInput {
   fineRatePerDay: Float
   currency: String
   reservationHoldHours: Int
+  "Categories left out keep their rules."
+  loanRules: [LoanRuleInput!]
+}
+
+"How long, how many and how often a category of member may borrow."
+type LoanRule {
+  category: MemberCategory!
+  "Days from checkout or renewal to the due date."
+  loanDays: Int!
+  "Books held at once, requests waiting for approval included. 0: none."
+  maxLoans: Int!
+  "Times one loan may be renewed."
+  maxRenewals: Int!
+}
+
+input LoanRuleInput {
+  category: MemberCategory!
+  loanDays: Int!
+  maxLoans: Int!
+  maxRenewals: Int!
 }
 
 "Who the institution is. Optional fields left out are kept; blank ones are cleared."
@@ -538,6 +566,8 @@ type Mutation {
   # Borrow mutations
   createBorrow(input: BorrowCreateInput!): Borrow!
   updateBorrow(id: ID!, input: BorrowUpdateInput!): Borrow!
+  "Pushes the due date back by the borrower's loan period, within their category's renewals."
+  renewBorrow(id: ID!): Borrow!
   returnBook(id: ID!): Borrow!
   approveBorrow(id: ID!): Borrow!
   rejectBorrow(id: ID!, reason: String): Boolean!
