@@ -1,55 +1,28 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { Suspense, useState, useEffect, useMemo } from "react";
 import { useAuth } from "../context/AuthContext";
-import MembersPage from "./members/MembersPage";
-import BookManagement from "./admin/BookManagement";
-import AuthorManagement from "./admin/AuthorManagement";
-import CategoryManagement from "./admin/CategoryManagement";
-import FinesManagement from "./admin/FinesManagement";
-import DeletedRecords from "./admin/DeletedRecords";
-import AuditLogViewer from "./admin/AuditLogViewer";
-import AnalyticsDashboard from "./dashboard/AnalyticsDashboard";
-import PendingRequests from "./admin/PendingRequests";
-import HistoryPage from "./admin/HistoryPage";
-import SettingsPage from "./settings/SettingsPage";
-import ImportsPage from "./imports/ImportsPage";
 import { useInstitution } from "../context/InstitutionContext";
 import { useLocation, useNavigate, Navigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@apollo/client";
 import { PENDING_REQUEST_COUNT } from "../graphql/queries";
-import { ErrorState, TabItem, Tabs } from "./ui";
+import { Spinner, TabItem, Tabs } from "./ui";
+import { ScreenBoundary } from "./common/ScreenBoundary";
+import { lazyPage } from "../utils/lazyPage";
 
-/** Guards a tab's subtree so one failing query can't blank the whole panel. */
-class TabBoundary extends React.Component<
-  { tab: string; children: React.ReactNode },
-  { error: Error | null }
-> {
-  state = { error: null as Error | null };
-
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-
-  componentDidUpdate(prev: { tab: string }) {
-    // A new tab gets a clean slate — otherwise one broken tab wedges the panel.
-    if (prev.tab !== this.props.tab && this.state.error) {
-      this.setState({ error: null });
-    }
-  }
-
-  render() {
-    if (this.state.error) {
-      return (
-        <ErrorState
-          title="This section could not be loaded"
-          message={this.state.error.message}
-          onRetry={() => this.setState({ error: null })}
-        />
-      );
-    }
-    return <>{this.props.children}</>;
-  }
-}
+// Each tab's code is fetched the first time the tab is opened: the charts
+// (recharts) only with the dashboard, the import centre only for admins.
+const AnalyticsDashboard = lazyPage(() => import("./dashboard/AnalyticsDashboard"));
+const MembersPage = lazyPage(() => import("./members/MembersPage"));
+const BookManagement = lazyPage(() => import("./admin/BookManagement"));
+const AuthorManagement = lazyPage(() => import("./admin/AuthorManagement"));
+const CategoryManagement = lazyPage(() => import("./admin/CategoryManagement"));
+const PendingRequests = lazyPage(() => import("./admin/PendingRequests"));
+const HistoryPage = lazyPage(() => import("./admin/HistoryPage"));
+const FinesManagement = lazyPage(() => import("./admin/FinesManagement"));
+const ImportsPage = lazyPage(() => import("./imports/ImportsPage"));
+const SettingsPage = lazyPage(() => import("./settings/SettingsPage"));
+const DeletedRecords = lazyPage(() => import("./admin/DeletedRecords"));
+const AuditLogViewer = lazyPage(() => import("./admin/AuditLogViewer"));
 
 /**
  * Staff only. A role can change while the page is open (an admin's edit
@@ -156,14 +129,22 @@ const AdminTabs: React.FC = () => {
         className="mb-6 sm:mb-8"
       />
 
-      <TabBoundary tab={activeTab}>
+      <ScreenBoundary resetKey={activeTab}>
         {/* Keyed so a tab switch remounts rather than reconciling a completely
             different screen into the previous one's DOM — which is what made
             the transition between tabs flash stale rows. */}
         <div key={activeTab} className="animate-fade-in">
-          {renderTabContent()}
+          <Suspense
+            fallback={
+              <div className="flex min-h-[40vh] items-center justify-center">
+                <Spinner size={24} className="text-gray-400" />
+              </div>
+            }
+          >
+            {renderTabContent()}
+          </Suspense>
         </div>
-      </TabBoundary>
+      </ScreenBoundary>
     </div>
   );
 };

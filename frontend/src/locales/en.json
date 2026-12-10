@@ -860,7 +860,11 @@
     "next":         "Next",
     "previousPage": "Previous page",
     "nextPage":     "Next page",
-    "pageN":        "Page {{page}}"
+    "pageN":        "Page {{page}}",
+    "screenFailed": "This section could not be loaded",
+    "notReached":   "This section could not be downloaded",
+    "notReachedText": "Check the connection to the library server, then reload the page.",
+    "reload":       "Reload"
   },
   "notifications": {
     "title":           "Notifications",

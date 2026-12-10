@@ -97,6 +97,16 @@ Before building on it:
       a function nothing here calls), and electron-builder's packaging tools, already at their
       latest. The smoke check makes its test passwords for each run instead of writing them in
       the code.
+- [x] Screens download on demand (2026-12-11). The sign-in screen needs 639 KB of script
+      (200 KB gzipped) instead of 1.6 MB (480 KB): each page and admin tab comes the first time
+      it is opened, so a member never downloads the staff screens and the charts come with the
+      dashboard. React, Apollo and i18n sit in files of their own, which browsers keep across
+      updates. A page opened before an update reloads once to reach the new version; a screen
+      that still cannot be downloaded says so and offers a reload. Also fixed: the live-updates
+      stream closes when a page is left, so a page kept for Back no longer holds one of the six
+      connections a browser allows per server over plain HTTP (after a few reloads, screens
+      waited for their data); the QR label sheet sits above the tabs, and prints (it printed a
+      blank page).
 
 ## 4. Phase 1: The installable appliance
 

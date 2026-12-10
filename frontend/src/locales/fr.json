@@ -860,7 +860,11 @@
     "next":         "Suiv.",
     "previousPage": "Page précédente",
     "nextPage":     "Page suivante",
-    "pageN":        "Page {{page}}"
+    "pageN":        "Page {{page}}",
+    "screenFailed": "Cette section n'a pas pu être chargée",
+    "notReached":   "Cette section n'a pas pu être téléchargée",
+    "notReachedText": "Vérifiez la connexion au serveur de la bibliothèque, puis rechargez la page.",
+    "reload":       "Recharger"
   },
   "notifications": {
     "title":           "Notifications",

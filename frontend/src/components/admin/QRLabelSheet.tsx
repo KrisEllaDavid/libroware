@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { useTranslation } from 'react-i18next';
 import { Button, Icon } from '../ui';
@@ -60,7 +61,10 @@ const QRLabelSheet: React.FC<Props> = ({ books, onClose }) => {
     };
   }, [onClose]);
 
-  return (
+  // Both layers at the end of <body>: the dialog clear of the tab's animated
+  // container (which would hold it under the sticky tabs), and the label sheet
+  // a direct child of <body>, the only place the print style lets it show.
+  return createPortal(
     <>
       {/* Overlay */}
       <div
@@ -141,7 +145,8 @@ const QRLabelSheet: React.FC<Props> = ({ books, onClose }) => {
           ))}
         </div>
       </div>
-    </>
+    </>,
+    document.body,
   );
 };
 

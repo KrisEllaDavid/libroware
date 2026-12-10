@@ -196,10 +196,21 @@ export function startLiveUpdates(client: ApolloClient<object>): () => void {
     void connect();
   };
   const onOffline = () => disconnect();
+  // Leaving the page. A page the browser keeps for Back (the back/forward
+  // cache) would otherwise hold its stream, one of the six connections, until
+  // the cache drops it: the next pages waited on it for their files and data.
+  const onPageHide = () => disconnect();
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (!event.persisted) return;
+    failures = 0;
+    void connect();
+  };
 
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('online', onOnline);
   window.addEventListener('offline', onOffline);
+  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('pageshow', onPageShow);
   void connect();
 
   return () => {
@@ -207,6 +218,8 @@ export function startLiveUpdates(client: ApolloClient<object>): () => void {
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('online', onOnline);
     window.removeEventListener('offline', onOffline);
+    window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('pageshow', onPageShow);
     clearTimeout(retryTimer);
     clearTimeout(hideTimer);
     clearTimeout(refetchTimer);
