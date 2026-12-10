@@ -25,6 +25,7 @@
 
 import "dotenv/config";
 import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { PrismaClient } from "@prisma/client";
 import { XMLValidator } from "fast-xml-parser";
@@ -32,6 +33,11 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import sharp from "sharp";
 import * as XLSX from "xlsx";
+
+// Test passwords are made for each run, never written in the code.
+const aPassword = () => randomBytes(12).toString("base64url");
+const ownPw = aPassword();
+const newPw = aPassword();
 
 const API_URL = process.env.API_URL ?? "http://localhost:4000/graphql";
 const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
@@ -263,12 +269,12 @@ async function main() {
 
   const wrong = await gql(
     `mutation Login($i: LoginInput!) { login(input: $i) { token } }`,
-    { i: { email: ADMIN_EMAIL, password: "definitely-not-it" } },
+    { i: { email: ADMIN_EMAIL, password: aPassword() } },
   );
   check("wrong password gives a generic message", message(wrong) === "Invalid email, matricule or password", message(wrong));
 
   // Guesses at one account, sent without the operation name the old limiter looked for.
-  const ghost = { email: `nobody-${stamp}@check.local`, password: "a-guess" };
+  const ghost = { email: `nobody-${stamp}@check.local`, password: aPassword() };
   let guess;
   for (let n = 0; n < 21; n++) {
     guess = await gql(`mutation { login(input: { email: "${ghost.email}", password: "${ghost.password}" }) { token } }`);
@@ -276,7 +282,7 @@ async function main() {
   check("repeated wrong passwords are throttled, whatever the operation is called", code(guess) === "TOO_MANY_REQUESTS", JSON.stringify(guess));
 
   // ── Two members and a one-copy book ──────────────────────────────────────
-  const memberPw = "Member-Pass-1";
+  const memberPw = aPassword();
   const makeMember = async (n) => {
     const r = await gql(
       `mutation C($i: UserCreateInput!) { createUser(input: $i) { id } }`,
@@ -1123,7 +1129,7 @@ async function main() {
 
   // A password the library sets must be changed, and stops working if it never is.
   const passwordDays = (await gql(`{ institution { initialPasswordDays } }`)).data?.institution.initialPasswordDays;
-  const firstPw = "First-Pass-1";
+  const firstPw = aPassword();
   const issue = () =>
     gql(
       `mutation U($id: ID!, $i: UserUpdateInput!) { updateUser(id: $id, input: $i) { requiresPasswordChange passwordExpiresAt } }`,
@@ -1144,7 +1150,7 @@ async function main() {
   const fresh = await signIn(bareMatricule, firstPw);
   const changed = fresh.data
     ? await gql(
-        `mutation U($id: ID!) { updateUser(id: $id, input: { password: "Own-Pass-123" }) { requiresPasswordChange } }`,
+        `mutation U($id: ID!) { updateUser(id: $id, input: { password: "${ownPw}" }) { requiresPasswordChange } }`,
         { id: bareId },
         fresh.data.login.token,
       )
@@ -1158,14 +1164,14 @@ async function main() {
 
   // ── Password change needs the current password ───────────────────────────
   const noCurrent = await gql(
-    `mutation U($id: ID!) { updateUser(id: $id, input: { password: "New-Pass-123" }) { id } }`,
+    `mutation U($id: ID!) { updateUser(id: $id, input: { password: "${newPw}" }) { id } }`,
     { id: m1.id },
     s1.token,
   );
   check("changing your password requires the current one", message(noCurrent) === "Current password is incorrect", message(noCurrent));
 
   const withCurrent = await gql(
-    `mutation U($id: ID!) { updateUser(id: $id, input: { password: "New-Pass-123", currentPassword: "${memberPw}" }) { id } }`,
+    `mutation U($id: ID!) { updateUser(id: $id, input: { password: "${newPw}", currentPassword: "${memberPw}" }) { id } }`,
     { id: m1.id },
     s1.token,
   );
@@ -1749,7 +1755,7 @@ async function main() {
   const firstSignIn = slipA ? await signIn(slipA.matricule, slipA.password) : null;
   const ownChosen = firstSignIn?.data
     ? await gql(
-        `mutation U($id: ID!) { updateUser(id: $id, input: { password: "Own-Pass-123" }) { requiresPasswordChange } }`,
+        `mutation U($id: ID!) { updateUser(id: $id, input: { password: "${ownPw}" }) { requiresPasswordChange } }`,
         { id: firstSignIn.data.login.user.id },
         firstSignIn.data.login.token,
       )

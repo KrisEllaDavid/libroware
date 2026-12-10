@@ -88,6 +88,15 @@ Before building on it:
       types (33 errors); the frontend image now runs `tsc` before building.
 - [x] Convert the backend to TypeScript **[D2]** (tsc build, typed Prisma client, Dockerfile modelled on esignprep's).
 - [x] Remove Capacitor (`android/`, `capacitor.config.ts`, `@capacitor/*`, `cap:*` and `android:*` scripts) **[D3]**.
+- [x] Dependencies with published vulnerabilities updated (2026-12-11). Backend: sharp 0.35
+      (flaws in its image libraries, reachable through uploaded photos, covers and logos),
+      nodemailer 10, Express and the rest within range. The Prisma CLI's config loader gets
+      fixed `effect` and `deepmerge-ts` through `overrides` until a Prisma 6 release has them.
+      Frontend: React Router 7, i18next 27, Vite 7.3; cssnano is gone (Vite minifies the CSS
+      itself). Left: `@graphql-tools/utils`, held below its fix by Apollo Server (the flaw is in
+      a function nothing here calls), and electron-builder's packaging tools, already at their
+      latest. The smoke check makes its test passwords for each run instead of writing them in
+      the code.
 
 ## 4. Phase 1: The installable appliance
 

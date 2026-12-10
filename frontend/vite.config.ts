@@ -4,24 +4,19 @@ import path from "path";
 import { fileURLToPath } from "url";
 import tailwindcss from "tailwindcss";
 import autoprefixer from "autoprefixer";
-import cssnano from "cssnano";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(({ mode }) => {
   loadEnv(mode, process.cwd());
   const isElectron = mode === "electron";
-  const isProd = mode === "production" || mode === "electron";
 
   return {
     plugins: [react()],
     css: {
+      // Vite minifies the CSS of a build itself (build.cssMinify).
       postcss: {
-        plugins: [
-          tailwindcss(),
-          autoprefixer(),
-          ...(isProd ? [cssnano({ preset: "default" })] : []),
-        ],
+        plugins: [tailwindcss(), autoprefixer()],
       },
     },
     resolve: {
