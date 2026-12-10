@@ -1,0 +1,391 @@
+/**
+ * The import centre (admins only): map a list's columns, check what each row
+ * will do (a dry run), correct rows, then run the import in the background
+ * and read its report. Uploads and downloads are plain HTTP
+ * (services/imports/routes.ts).
+ */
+
+import type { ImportJob, Prisma } from "@prisma/client";
+import {
+  checkPattern,
+  isMemberField,
+  looksLikeHeading,
+  type MembersPlan,
+  type MemberField,
+  makePassword,
+  type Outcome,
+  planMembers,
+  readOptions,
+  suggestMapping,
+} from "../../services/imports/members.js";
+import { columnLetter, guessHeaderRow, normaliseHeading, readList, table, UnreadableList } from "../../services/imports/read.js";
+import { columnMemory, usableCredentials } from "../../services/imports/routes.js";
+import { claimImport, launchImport, planInput, type ReportEntry, releaseImport } from "../../services/imports/run.js";
+import { openCredentials } from "../../services/imports/secrets.js";
+import { type Ctx, requireAdmin, userError } from "../context.js";
+
+const ADMINS_ONLY = "Only admins can import lists";
+/** Left out of lists of imports: the file and its rows can be large. */
+const HEAVY = { source: true, rows: true, report: true, credentials: true } as const;
+const CATEGORIES = ["STUDENT", "TEACHER", "STAFF", "VISITOR"];
+const MAX_CELL = 300;
+/** Rows shown above and below the headings when choosing where they are. */
+const TOP_ROWS = 12;
+
+type JobParent = Partial<ImportJob> & Pick<ImportJob, "id"> & { hasCredentialsKnown?: boolean };
+
+async function findJob(ctx: Ctx, id: string): Promise<ImportJob> {
+  const job = await ctx.prisma.importJob.findUnique({ where: { id } });
+  if (!job) throw userError("Import not found");
+  return job;
+}
+
+/** The whole job, for a field a list of imports left out. */
+async function full(ctx: Ctx, job: JobParent): Promise<ImportJob> {
+  return job.rows !== undefined && job.source !== undefined ? (job as ImportJob) : findJob(ctx, job.id);
+}
+
+function mustBeDraft(job: ImportJob): void {
+  if (job.status !== "DRAFT") throw userError("This import has started: its list can no longer be changed");
+}
+
+/** The first rows of the chosen sheet, kept for the job last asked about. */
+let topRowsCache: { key: string; rows: string[][]; lines: number[] } | null = null;
+
+/** The first rows of a job's sheet, read again from its file, with their lines in the sheet. */
+async function topOf(ctx: Ctx, job: JobParent): Promise<{ rows: string[][]; lines: number[] }> {
+  const whole = await full(ctx, job);
+  const key = `${whole.id}:${whole.sheet}:${whole.updatedAt.getTime()}`;
+  if (topRowsCache?.key !== key) {
+    let sheet: { rows: string[][]; lines: number[] } | undefined;
+    try {
+      sheet = readList(whole.source)[whole.sheet];
+    } catch {
+      sheet = undefined;
+    }
+    const count = Math.max(TOP_ROWS, whole.headerRow + 4);
+    topRowsCache = { key, rows: sheet?.rows.slice(0, count) ?? [], lines: sheet?.lines.slice(0, count) ?? [] };
+  }
+  return topRowsCache;
+}
+
+interface PreviewParent {
+  job: ImportJob;
+  plan: MembersPlan;
+}
+
+const rowsWith = (plan: MembersPlan, outcome?: Outcome | null) =>
+  outcome ? plan.rows.filter((r) => r.outcome === outcome) : plan.rows;
+
+export const importResolvers = {
+  Query: {
+    importJobs: async (_: unknown, { take }: { take?: number | null }, ctx: Ctx) => {
+      requireAdmin(ctx, ADMINS_ONLY);
+      const jobs = await ctx.prisma.importJob.findMany({
+        orderBy: { createdAt: "desc" },
+        take: Math.min(Math.max(take ?? 20, 1), 100),
+        omit: HEAVY,
+      });
+      const withCredentials = new Set(
+        (
+          await ctx.prisma.importJob.findMany({
+            where: { id: { in: jobs.map((j) => j.id) }, credentials: { not: null } },
+            select: { id: true },
+          })
+        ).map((j) => j.id),
+      );
+      return jobs.map((j) => ({ ...j, hasCredentialsKnown: withCredentials.has(j.id) }));
+    },
+
+    importJob: (_: unknown, { id }: { id: string }, ctx: Ctx) => {
+      requireAdmin(ctx, ADMINS_ONLY);
+      return ctx.prisma.importJob.findUnique({ where: { id } });
+    },
+
+    importPreview: async (_: unknown, { id }: { id: string }, ctx: Ctx): Promise<PreviewParent> => {
+      requireAdmin(ctx, ADMINS_ONLY);
+      const job = await findJob(ctx, id);
+      return { job, plan: await planMembers(ctx.prisma, planInput(job)) };
+    },
+
+    importReport: async (
+      _: unknown,
+      { id, result, skip, take }: { id: string; result?: string | null; skip?: number | null; take?: number | null },
+      ctx: Ctx,
+    ) => {
+      requireAdmin(ctx, ADMINS_ONLY);
+      const job = await ctx.prisma.importJob.findUnique({ where: { id }, select: { report: true, lines: true } });
+      if (!job) throw userError("Import not found");
+      const entries = ((job.report as ReportEntry[] | null) ?? []).filter((e) => !result || e.result === result);
+      const from = Math.max(skip ?? 0, 0);
+      return entries
+        .slice(from, from + Math.min(Math.max(take ?? 50, 1), 200))
+        .map((e) => ({ ...e, line: job.lines[e.index] ?? e.index + 1 }));
+    },
+
+    importCredentials: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
+      requireAdmin(ctx, ADMINS_ONLY);
+      const job = await ctx.prisma.importJob.findUnique({ where: { id }, select: { credentials: true } });
+      if (!job) throw userError("Import not found");
+      if (!job.credentials) return [];
+      const list = openCredentials(job.credentials);
+      if (!list) throw userError("These passwords can no longer be read: the server's secret has changed");
+      return (await usableCredentials(ctx.prisma, list)).map(({ member, password }) => ({
+        memberId: member.id,
+        firstName: member.firstName,
+        lastName: member.lastName,
+        matricule: member.matricule,
+        email: member.email,
+        category: member.category,
+        unit: member.unit?.name ?? member.fieldOfStudy ?? member.department ?? null,
+        level: member.academicLevel?.name ?? member.level ?? null,
+        password,
+        expiresAt: member.passwordExpiresAt,
+      }));
+    },
+  },
+
+  Mutation: {
+    chooseImportSheet: async (
+      _: unknown,
+      { id, sheet, headerRow: asked }: { id: string; sheet: number; headerRow?: number | null },
+      ctx: Ctx,
+    ) => {
+      requireAdmin(ctx, ADMINS_ONLY);
+      const job = await findJob(ctx, id);
+      mustBeDraft(job);
+      let sheets;
+      try {
+        sheets = readList(job.source);
+      } catch (err) {
+        if (err instanceof UnreadableList) throw userError(err.message);
+        throw err;
+      }
+      const chosen = sheets[sheet];
+      if (!chosen || chosen.rows.length === 0) throw userError("This sheet is empty");
+      const headerRow = asked ?? guessHeaderRow(chosen.rows, looksLikeHeading);
+      if (!Number.isInteger(headerRow) || headerRow < 0 || headerRow >= Math.min(chosen.rows.length, 30)) {
+        throw userError("Choose a row among the first ones of the sheet");
+      }
+      let found;
+      try {
+        found = table(chosen, headerRow);
+      } catch (err) {
+        if (err instanceof UnreadableList) throw userError(err.message);
+        throw err;
+      }
+      return ctx.prisma.importJob.update({
+        where: { id },
+        data: {
+          sheet,
+          headerRow,
+          headers: found.headers,
+          rows: found.rows,
+          lines: found.lines,
+          excluded: [],
+          mapping: suggestMapping(found.headers, await columnMemory(ctx.prisma)),
+          total: found.rows.length,
+        },
+      });
+    },
+
+    mapImportColumns: async (
+      _: unknown,
+      {
+        id,
+        mapping,
+        options,
+      }: {
+        id: string;
+        mapping: (string | null)[];
+        options: { category: string; passwordMode: string; passwordPattern: string; rollover: boolean };
+      },
+      ctx: Ctx,
+    ) => {
+      requireAdmin(ctx, ADMINS_ONLY);
+      const job = await findJob(ctx, id);
+      mustBeDraft(job);
+      const headers = job.headers as string[];
+      if (mapping.length !== headers.length) throw userError("Give a field, or none, for every column");
+      const seen = new Set<MemberField>();
+      const fields = mapping.map((f) => {
+        if (f === null || f === "") return null;
+        if (!isMemberField(f)) throw userError(`${f} is not a field members are imported into`);
+        if (seen.has(f)) throw userError("The same field is chosen for two columns");
+        seen.add(f);
+        return f;
+      });
+      if (!CATEGORIES.includes(options.category)) throw userError("Choose a category");
+      const pattern = options.passwordPattern.trim();
+      if (options.passwordMode === "PATTERN") {
+        const { error } = checkPattern(pattern);
+        if (error) throw userError(error);
+      }
+      const current = readOptions(job.options);
+      const next = {
+        ...current,
+        category: options.category,
+        passwordMode: options.passwordMode === "PATTERN" ? "PATTERN" : "RANDOM",
+        passwordPattern: pattern || current.passwordPattern,
+        rollover: !!options.rollover,
+      };
+
+      // Remembered for the next list with these headings ("" for a column left out).
+      await Promise.all(
+        headers.map((header, column) => {
+          const heading = normaliseHeading(header);
+          if (!heading || /^[a-z]{1,2}$/.test(heading)) return null; // a bare column letter says nothing
+          const field = fields[column] ?? "";
+          return ctx.prisma.importColumn.upsert({
+            where: { kind_heading: { kind: "MEMBERS", heading } },
+            create: { kind: "MEMBERS", heading, field },
+            update: { field },
+          });
+        }),
+      );
+      return ctx.prisma.importJob.update({
+        where: { id },
+        data: { mapping: fields, options: next as Prisma.InputJsonValue },
+      });
+    },
+
+    editImportRow: async (
+      _: unknown,
+      {
+        id,
+        index,
+        cells,
+        excluded,
+      }: { id: string; index: number; cells?: { column: number; value: string }[] | null; excluded?: boolean | null },
+      ctx: Ctx,
+    ) => {
+      requireAdmin(ctx, ADMINS_ONLY);
+      const job = await findJob(ctx, id);
+      mustBeDraft(job);
+      const rows = job.rows as string[][];
+      const row = rows[index];
+      if (!row) throw userError("This row is not in the list");
+      for (const { column, value } of cells ?? []) {
+        if (!Number.isInteger(column) || column < 0 || column >= row.length) throw userError("This column is not in the list");
+        const text = value.replace(/\s+/g, " ").trim();
+        if (text.length > MAX_CELL) throw userError(`A cell can hold ${MAX_CELL} characters at most`);
+        row[column] = text;
+      }
+      const left = new Set(job.excluded);
+      if (excluded === true) left.add(index);
+      if (excluded === false) left.delete(index);
+      return ctx.prisma.importJob.update({
+        where: { id },
+        data: { rows, excluded: [...left].sort((a, b) => a - b) },
+      });
+    },
+
+    startImport: async (_: unknown, { id, confirmRollover }: { id: string; confirmRollover?: boolean | null }, ctx: Ctx) => {
+      const { userId } = requireAdmin(ctx, ADMINS_ONLY);
+      const job = await findJob(ctx, id);
+      if (job.status !== "DRAFT" && job.status !== "FAILED") throw userError("This import has already run");
+      const input = planInput(job);
+      if (input.options.rollover && !confirmRollover) {
+        throw userError("Confirm that the students missing from this list are switched off");
+      }
+      if (job.status === "DRAFT") {
+        const plan = await planMembers(ctx.prisma, input);
+        if (plan.counts.CREATE + plan.counts.UPDATE === 0 && !input.options.rollover) {
+          throw userError("Nothing to import: every row is up to date, left out, or has an error");
+        }
+      }
+      if (!claimImport(id)) throw userError("Another import is running. Start this one when it has finished");
+      try {
+        const started = await ctx.prisma.importJob.update({
+          where: { id },
+          data: {
+            status: "RUNNING",
+            startedAt: job.startedAt ?? new Date(),
+            finishedAt: null,
+            error: null,
+            options: { ...input.options, rolloverConfirmed: input.options.rollover } as Prisma.InputJsonValue,
+          },
+        });
+        launchImport(ctx.prisma, id, userId);
+        return started;
+      } catch (err) {
+        releaseImport(id);
+        throw err;
+      }
+    },
+
+    forgetImportCredentials: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
+      requireAdmin(ctx, ADMINS_ONLY);
+      await findJob(ctx, id);
+      return ctx.prisma.importJob.update({ where: { id }, data: { credentials: null } });
+    },
+
+    deleteImport: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
+      requireAdmin(ctx, ADMINS_ONLY);
+      const job = await ctx.prisma.importJob.findUnique({ where: { id }, select: { status: true } });
+      if (!job) throw userError("Import not found");
+      if (job.status === "RUNNING") throw userError("This import is running. Delete it once it has finished");
+      await ctx.prisma.importJob.delete({ where: { id } });
+      return true;
+    },
+  },
+
+  ImportJob: {
+    topRows: async (job: JobParent, _: unknown, ctx: Ctx) => (await topOf(ctx, job)).rows,
+    topLines: async (job: JobParent, _: unknown, ctx: Ctx) => (await topOf(ctx, job)).lines,
+
+    columns: async (job: JobParent, _: unknown, ctx: Ctx) => {
+      const whole = await full(ctx, job);
+      const rows = whole.rows as string[][];
+      const mapping = whole.mapping as (string | null)[];
+      return (whole.headers as string[]).map((heading, index) => ({
+        index,
+        letter: columnLetter(index),
+        heading,
+        field: mapping[index] ?? null,
+        samples: rows
+          .map((r) => r[index] ?? "")
+          .filter(Boolean)
+          .slice(0, 3),
+      }));
+    },
+
+    rowCount: (job: JobParent) => job.total ?? 0,
+    excludedCount: (job: JobParent) => job.excluded?.length ?? 0,
+    options: (job: JobParent) => {
+      const { rolloverConfirmed: _, ...options } = readOptions(job.options);
+      return options;
+    },
+    hasCredentials: (job: JobParent) =>
+      job.credentials !== undefined ? !!job.credentials : !!job.hasCredentialsKnown,
+    createdBy: (job: JobParent, _: unknown, ctx: Ctx) =>
+      job.createdById ? ctx.prisma.user.findUnique({ where: { id: job.createdById } }) : null,
+  },
+
+  ImportPreview: {
+    create: ({ plan }: PreviewParent) => plan.counts.CREATE,
+    update: ({ plan }: PreviewParent) => plan.counts.UPDATE,
+    unchanged: ({ plan }: PreviewParent) => plan.counts.UNCHANGED,
+    error: ({ plan }: PreviewParent) => plan.counts.ERROR,
+    excluded: ({ plan }: PreviewParent) => plan.counts.EXCLUDED,
+    passwordStrength: ({ plan }: PreviewParent) =>
+      plan.passwordStrength && plan.passwordStrength !== "OK" ? plan.passwordStrength : null,
+    passwordExample: ({ plan, job }: PreviewParent) => {
+      const first = plan.rows.find((r) => r.outcome === "CREATE");
+      return first ? makePassword(readOptions(job.options), first.person) : null;
+    },
+    rolloverCount: ({ plan }: PreviewParent) => plan.rollover.count,
+    rolloverSample: ({ plan }: PreviewParent) => plan.rollover.sample,
+    rows: (
+      { plan, job }: PreviewParent,
+      { outcome, skip, take }: { outcome?: Outcome | null; skip?: number | null; take?: number | null },
+    ) => {
+      const from = Math.max(skip ?? 0, 0);
+      const cells = job.rows as string[][];
+      return rowsWith(plan, outcome)
+        .slice(from, from + Math.min(Math.max(take ?? 50, 1), 200))
+        .map((r) => ({ ...r, line: job.lines[r.index] ?? r.index + 1, cells: cells[r.index] ?? [] }));
+    },
+    rowsCount: ({ plan }: PreviewParent, { outcome }: { outcome?: Outcome | null }) => rowsWith(plan, outcome).length,
+  },
+};

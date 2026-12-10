@@ -11,6 +11,7 @@ import AnalyticsDashboard from "./dashboard/AnalyticsDashboard";
 import PendingRequests from "./admin/PendingRequests";
 import HistoryPage from "./admin/HistoryPage";
 import SettingsPage from "./settings/SettingsPage";
+import ImportsPage from "./imports/ImportsPage";
 import { useInstitution } from "../context/InstitutionContext";
 import { useLocation, useNavigate, Navigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -85,6 +86,7 @@ const AdminTabs: React.FC = () => {
     if (finesEnabled) base.push({ id: "fines", label: t("admin.tabs.fines"), icon: "coins" });
     if (isAdmin()) {
       base.push(
+        { id: "imports", label: t("admin.tabs.imports", "Import"), icon: "upload" },
         { id: "settings", label: t("admin.tabs.settings", "Settings"), icon: "settings" },
         { id: "deleted", label: t("admin.tabs.deleted", "Recycle bin"), icon: "trash" },
         { id: "audit", label: t("admin.tabs.audit", "Audit log"), icon: "shield" }
@@ -130,6 +132,7 @@ const AdminTabs: React.FC = () => {
       case "pending":    return <PendingRequests />;
       case "history":    return <HistoryPage />;
       case "fines":      return <FinesManagement />;
+      case "imports":    return <ImportsPage />;
       case "settings":   return <SettingsPage />;
       case "deleted":    return <DeletedRecords />;
       case "audit":      return <AuditLogViewer />;

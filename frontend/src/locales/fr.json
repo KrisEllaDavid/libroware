@@ -57,6 +57,7 @@
       "pending":     "Demandes et prêts",
       "history":     "Historique",
       "fines":       "Amendes",
+      "imports":     "Importer",
       "settings":    "Paramètres",
       "deleted":     "Corbeille"
     }
@@ -1080,6 +1081,313 @@
     "noBookmarks":       "Aucun signet. Marquez une page pour y revenir.",
     "removeBookmark":    "Supprimer le signet",
     "continueTitle":     "Reprendre la lecture"
+  },
+  "imports": {
+    "eyebrow": "Membres",
+    "title": "Importer",
+    "subtitle": "Ajoutez ou mettez à jour de nombreux membres d'un coup à partir d'un tableur : une liste de classe, une liste du personnel, les inscrits de l'année.",
+    "back": "Tous les imports",
+    "loadFailed": "Impossible de charger cet import",
+    "notFound": "Cet import n'existe plus",
+    "notFoundHint": "Il a peut-être été supprimé. Les membres qu'il a ajoutés sont toujours là.",
+    "draftIntro_one": "1 ligne lue. Vérifiez les colonnes et les lignes ci-dessous, puis lancez l'import : rien n'est enregistré avant.",
+    "draftIntro_other": "{{count}} lignes lues. Vérifiez les colonnes et les lignes ci-dessous, puis lancez l'import : rien n'est enregistré avant.",
+    "rowsInList_one": "1 ligne dans la liste.",
+    "rowsInList_other": "{{count}} lignes dans la liste.",
+    "saveFailed": "Cette modification n'a pas pu être enregistrée",
+    "upload": {
+      "title": "Importer une liste",
+      "hint": "Un classeur Excel (.xlsx, .xls), une feuille OpenDocument (.ods) ou un fichier CSV, jusqu'à 10 Mo.",
+      "drop": "Déposez le fichier ici, ou",
+      "choose": "Choisir un fichier",
+      "needs": "Chaque personne a besoin d'un nom, et d'un matricule ou d'un e-mail pour se connecter. Les lignes de titre au-dessus des en-têtes ne gênent pas.",
+      "reading": "Lecture de la liste…",
+      "tooBig": "Le fichier dépasse 10 Mo. Découpez la liste en plusieurs fichiers.",
+      "failed": "La liste n'a pas pu être lue"
+    },
+    "list": {
+      "title": "Imports précédents",
+      "empty": "Aucun import pour l'instant",
+      "emptyHint": "Les listes importées apparaissent ici, avec ce que chacune a fait.",
+      "file": "Fichier",
+      "result": "Résultat",
+      "when": "Déposé le",
+      "status": "État",
+      "by": "par {{name}}",
+      "rows_one": "1 ligne",
+      "rows_other": "{{count}} lignes",
+      "loadFailed": "Impossible de charger les imports précédents"
+    },
+    "counts": {
+      "created_one": "1 ajouté",
+      "created_other": "{{count}} ajoutés",
+      "updated_one": "1 mis à jour",
+      "updated_other": "{{count}} mis à jour",
+      "failed_one": "1 non importé",
+      "failed_other": "{{count}} non importés",
+      "deactivated_one": "1 désactivé",
+      "deactivated_other": "{{count}} désactivés",
+      "nothing": "Rien n'a changé"
+    },
+    "status": {
+      "DRAFT": "Pas commencé",
+      "RUNNING": "En cours",
+      "RUNNING_AT": "En cours · {{done}}/{{total}}",
+      "DONE": "Terminé",
+      "FAILED": "Interrompu"
+    },
+    "source": {
+      "sheetAndRow": "Feuille « {{sheet}} », en-têtes à la ligne {{row}}",
+      "row": "En-têtes à la ligne {{row}}",
+      "hint": "Pas la bonne feuille ou les mauvais en-têtes ? Changez-les ici.",
+      "sheet": "Feuille",
+      "whichRow": "Quelle ligne contient les en-têtes ?",
+      "lost": "Les lignes au-dessus des en-têtes sont ignorées. Changer de feuille ou d'en-têtes annule les corrections faites aux lignes."
+    },
+    "columns": {
+      "title": "Colonnes",
+      "hint": "Indiquez ce que contient chaque colonne. Libroware l'a deviné d'après les en-têtes et retient vos choix pour la prochaine liste.",
+      "missingName": "Choisissez la colonne des noms : le nom complet, ou le nom (et les prénoms).",
+      "missingSignIn": "Choisissez la colonne des matricules ou des e-mails : les membres se connectent avec l'un d'eux, et c'est ainsi que les personnes déjà inscrites sont reconnues.",
+      "noHeading": "(sans en-tête)",
+      "empty": "Vide",
+      "fieldFor": "Contenu de la colonne {{column}}",
+      "leaveOut": "Ignorer"
+    },
+    "fields": {
+      "FULL_NAME": "Nom complet (nom et prénoms)",
+      "LAST_NAME": "Nom",
+      "FIRST_NAME": "Prénoms",
+      "MATRICULE": "Matricule",
+      "EMAIL": "E-mail",
+      "PHONE": "Téléphone",
+      "GENDER": "Sexe",
+      "NATIONALITY": "Nationalité",
+      "CATEGORY": "Catégorie (étudiant, enseignant…)",
+      "UNIT": "Filière ou service",
+      "LEVEL": "Niveau (étudiants)",
+      "POSITION": "Fonction (enseignants et personnel)",
+      "ORGANISATION": "Organisme (visiteurs)",
+      "ID_NUMBER": "N° de pièce d'identité (visiteurs)",
+      "BIRTH_DATE": "Date de naissance (règles de mot de passe seulement)"
+    },
+    "options": {
+      "title": "Options",
+      "category": "Catégorie",
+      "categoryHint": "Pour les lignes qui ne la précisent pas. Les personnes déjà inscrites gardent la leur.",
+      "passwords": "Premiers mots de passe",
+      "passwordsHint_one": "Chacun choisit son propre mot de passe à sa première connexion. Un premier mot de passe cesse de fonctionner au bout de {{count}} jour.",
+      "passwordsHint_other": "Chacun choisit son propre mot de passe à sa première connexion. Un premier mot de passe cesse de fonctionner au bout de {{count}} jours.",
+      "random": "Aléatoires",
+      "pattern": "Selon une règle",
+      "randomHint": "Chacun reçoit le sien, facile à lire sur une fiche.",
+      "forExample": "Par exemple :",
+      "rule": "Règle",
+      "problem": {
+        "EMPTY": "Écrivez la règle, ou choisissez des mots de passe aléatoires.",
+        "TOO_LONG": "60 caractères au plus.",
+        "UNKNOWN": "Seuls les éléments ci-dessous peuvent être utilisés.",
+        "BRACE": "Il manque un { ou un } à un élément."
+      },
+      "parts": {
+        "MATRICULE": "Son matricule",
+        "LASTNAME": "Son nom, en majuscules",
+        "FIRSTNAME": "Son prénom",
+        "INITIALS": "Ses initiales",
+        "BIRTHYEAR": "Son année de naissance",
+        "YEAR": "L'année en cours",
+        "RANDOM4": "Quatre chiffres au hasard"
+      },
+      "partsHint": "Touchez un élément pour l'ajouter. Les lettres et chiffres que vous tapez sont gardés tels quels.",
+      "example": "Pour la première personne ajoutée :",
+      "strength": {
+        "SAME_FOR_ALL": {
+          "title": "Tout le monde aurait le même mot de passe",
+          "text": "N'importe qui pourrait se connecter à la place d'un autre tant qu'il ne l'a pas changé. Ajoutez {RANDOM4}, ou un élément propre à chacun."
+        },
+        "GUESSABLE": {
+          "title": "Des camarades pourraient deviner ces mots de passe",
+          "text": "Les noms et matricules sont connus de tout leur entourage. Ajoutez {RANDOM4} pour que chaque mot de passe soit le sien."
+        },
+        "WEAK": {
+          "title": "Faciles à deviner pour ceux qui les connaissent",
+          "text": "L'année de naissance est connue des amis et de la famille. Ajouter {RANDOM4} rend ces mots de passe sûrs."
+        }
+      }
+    },
+    "rollover": {
+      "label": "Nouvelle année : désactiver les étudiants absents de cette liste",
+      "hint": "Les étudiants qui ne figurent pas sur la liste ne peuvent plus se connecter ni emprunter. Rien n'est supprimé : chacun peut être réactivé, et l'est par la prochaine liste qui le nomme.",
+      "count_zero": "Aucun étudiant ne serait désactivé",
+      "count_one": "1 étudiant serait désactivé",
+      "count_other": "{{count}} étudiants seraient désactivés",
+      "more_one": "et 1 autre.",
+      "more_other": "et {{count}} autres.",
+      "nothingDeleted": "Leurs fiches, prêts et historiques sont conservés.",
+      "confirmTitle_zero": "Lancer l'import ?",
+      "confirmTitle_one": "Désactiver 1 étudiant ?",
+      "confirmTitle_other": "Désactiver {{count}} étudiants ?",
+      "confirmText": "Les étudiants absents de cette liste ne pourront plus se connecter ni emprunter une fois l'import terminé. Rien n'est supprimé, et chacun peut être réactivé.",
+      "confirm": "Importer et désactiver",
+      "resumeTitle": "Reprendre l'import ?",
+      "resumeText": "Une fois le reste de la liste importé, les étudiants absents de la liste sont désactivés, comme confirmé au lancement."
+    },
+    "check": {
+      "title": "Vérifier les lignes",
+      "hint": "Ce que fera chaque ligne. Rien n'est encore enregistré : corrigez une ligne, ou écartez-la.",
+      "filter": {
+        "ALL": "Toutes · {{count}}",
+        "CREATE": "À ajouter · {{count}}",
+        "UPDATE": "À mettre à jour · {{count}}",
+        "UNCHANGED": "À jour · {{count}}",
+        "ERROR": "Problèmes · {{count}}",
+        "EXCLUDED": "Écartées · {{count}}"
+      },
+      "failed": "Les lignes n'ont pas pu être vérifiées",
+      "none": "Aucune ligne ici",
+      "line": "Ligne",
+      "lineN": "Ligne {{line}}",
+      "person": "Personne",
+      "outcome": "Ce qui se passe",
+      "notes": "Remarques",
+      "actions": "Actions",
+      "edit": "Corriger cette ligne",
+      "include": "Remettre dans l'import",
+      "exclude": "Écarter de l'import"
+    },
+    "outcome": {
+      "CREATE": "À ajouter",
+      "UPDATE": "À mettre à jour",
+      "UNCHANGED": "À jour",
+      "ERROR": "Impossible",
+      "EXCLUDED": "Écartée",
+      "REACTIVATE": "À réactiver"
+    },
+    "edit": {
+      "title": "Corriger la ligne {{line}}",
+      "save": "Enregistrer",
+      "hint": "Les corrections ne changent que cet import, pas le fichier."
+    },
+    "start": {
+      "summary": "{{create}} à ajouter, {{update}} à mettre à jour",
+      "errorsLeft_one": "1 ligne avec un problème est écartée",
+      "errorsLeft_other": "{{count}} lignes avec un problème sont écartées",
+      "rollover_zero": "aucun étudiant désactivé",
+      "rollover_one": "1 étudiant désactivé",
+      "rollover_other": "{{count}} étudiants désactivés",
+      "checking": "Vérification des lignes…",
+      "button": "Lancer l'import"
+    },
+    "running": {
+      "title": "Import en cours…",
+      "progress": "{{done}} lignes sur {{total}}",
+      "hint": "Vous pouvez quitter cette page : l'import continue, et cette page montre où il en est à votre retour."
+    },
+    "failed": {
+      "title": "L'import s'est arrêté après {{done}} lignes sur {{total}}",
+      "resume": "Reprendre"
+    },
+    "done": {
+      "title": "Import terminé",
+      "when": "Terminé le {{when}}.",
+      "created": "Ajoutés",
+      "updated": "Mis à jour",
+      "skipped": "À jour ou écartés",
+      "failed": "Non importés",
+      "deactivated_zero": "Aucun étudiant n'a été désactivé",
+      "deactivated_one": "1 étudiant a été désactivé",
+      "deactivated_other": "{{count}} étudiants ont été désactivés",
+      "deactivatedHint": "Les étudiants absents de la liste ne peuvent plus se connecter ni emprunter. Retrouvez-les dans Utilisateurs, filtre Inactifs, pour en réactiver un."
+    },
+    "passwords": {
+      "title": "Premiers mots de passe",
+      "hint_one": "Remettez à chaque nouveau membre sa fiche. Seuls les mots de passe pas encore changés sont listés. Ils sont oubliés {{count}} jour après l'import.",
+      "hint_other": "Remettez à chaque nouveau membre sa fiche. Seuls les mots de passe pas encore changés sont listés. Ils sont oubliés {{count}} jours après l'import.",
+      "forgotten": "Les premiers mots de passe ne sont plus conservés. Le personnel peut en définir un nouveau depuis la fiche d'un membre.",
+      "print": "Imprimer les fiches",
+      "forget": "Oublier les mots de passe",
+      "forgetTitle": "Oublier les premiers mots de passe ?",
+      "forgetText": "Ils ne pourront plus être imprimés ni téléchargés. Ils fonctionnent jusqu'à ce que chaque membre change le sien, ou jusqu'à leur expiration."
+    },
+    "download": {
+      "xlsx": "Excel",
+      "csv": "CSV"
+    },
+    "report": {
+      "title": "Rapport",
+      "filter": {
+        "ALL": "Toutes · {{count}}",
+        "CREATED": "Ajoutés · {{count}}",
+        "UPDATED": "Mis à jour · {{count}}",
+        "FAILED": "Non importés · {{count}}"
+      },
+      "failed": "Impossible de charger le rapport",
+      "none": "Aucune ligne ici",
+      "result": "Résultat",
+      "details": "Détails"
+    },
+    "result": {
+      "CREATED": "Ajouté",
+      "UPDATED": "Mis à jour",
+      "UNCHANGED": "Déjà à jour",
+      "EXCLUDED": "Écarté",
+      "FAILED": "Non importé"
+    },
+    "discard": {
+      "button": "Abandonner cette liste",
+      "title": "Abandonner cette liste ?",
+      "text": "Rien n'en a été importé. Les choix et corrections faits ici sont perdus.",
+      "confirm": "Abandonner"
+    },
+    "delete": {
+      "button": "Supprimer cet import",
+      "title": "Supprimer cet import ?",
+      "text": "Son rapport et les premiers mots de passe conservés sont supprimés. Les membres ajoutés ou mis à jour restent tels quels.",
+      "confirm": "Supprimer",
+      "done": "Import supprimé"
+    },
+    "slips": {
+      "title": "Fiches de mot de passe",
+      "count_one": "1 fiche, 8 par page",
+      "count_other": "{{count}} fiches, 8 par page",
+      "print": "Imprimer",
+      "failed": "Impossible de charger les fiches",
+      "none": "Plus aucun premier mot de passe à imprimer",
+      "noneHint": "Chaque membre a choisi le sien, ou son premier mot de passe a expiré.",
+      "hint": "Découpez le long des pointillés et remettez à chacun sa fiche.",
+      "close": "Fermer",
+      "matricule": "Matricule",
+      "email": "E-mail",
+      "password": "Mot de passe",
+      "signInAt": "Connexion",
+      "note": "À votre première connexion, vous choisirez votre propre mot de passe. Celui-ci cesse de fonctionner le {{date}}.",
+      "noteNoDate": "À votre première connexion, vous choisirez votre propre mot de passe."
+    },
+    "codes": {
+      "MATRICULE_INVALID": "« {{value}} » n'est pas un matricule : lettres, chiffres et . _ / - seulement, 40 caractères au plus.",
+      "EMAIL_INVALID": "« {{value}} » n'est pas une adresse e-mail.",
+      "PHONE_IGNORED": "« {{value}} » n'est pas un numéro de téléphone : ignoré.",
+      "GENDER_IGNORED": "« {{value}} » n'est pas un sexe que Libroware enregistre : ignoré.",
+      "NATIONALITY_IGNORED": "« {{value}} » n'est pas un pays que Libroware connaît : ignoré.",
+      "CATEGORY_UNKNOWN": "« {{value}} » n'est pas une catégorie : celle de l'import est utilisée.",
+      "UNIT_AMBIGUOUS": "Plusieurs unités s'appellent « {{value}} » : gardé comme texte.",
+      "UNIT_NOT_FOUND": "« {{value}} » n'est pas dans la structure académique : gardé comme texte.",
+      "LEVEL_NOT_FOUND": "« {{value}} » n'est pas un des niveaux : gardé comme texte.",
+      "DUPLICATE_IN_LIST": "Figure aussi à la ligne {{value}} de cette liste.",
+      "EMAIL_TAKEN": "Cet e-mail appartient à {{value}}.",
+      "IN_RECYCLE_BIN": "{{value}} est dans la corbeille : restaurez cette personne d'abord.",
+      "STAFF_ACCOUNT": "{{value}} est un compte du personnel : les imports ne modifient pas ces comptes.",
+      "NAME_MISSING": "Un nom manque.",
+      "NAME_MISSING_LAST_NAME": "Le nom manque.",
+      "NAME_MISSING_FIRST_NAME": "Les prénoms manquent.",
+      "NAME_TOO_LONG": "Le nom est trop long (100 caractères au plus).",
+      "SIGN_IN_MISSING": "Ni matricule ni e-mail pour se connecter.",
+      "STUDENT_MATRICULE_MISSING": "Un étudiant doit avoir un matricule.",
+      "PASSWORD_PART_MISSING": "La règle de mot de passe demande {{value}}, que cette ligne n'a pas.",
+      "PASSWORD_TOO_SHORT": "La règle de mot de passe donne moins de 8 caractères pour cette personne.",
+      "REACTIVATE": "Désactivé jusqu'ici : l'import réactive ce compte.",
+      "TAKEN_MEANWHILE": "Quelqu'un avec ce matricule ou cet e-mail a été ajouté pendant l'import."
+    }
   },
   "lang": {
     "switch": "English",

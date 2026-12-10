@@ -57,6 +57,7 @@
       "pending":     "Requests & loans",
       "history":     "History",
       "fines":       "Fines",
+      "imports":     "Import",
       "settings":    "Settings",
       "deleted":     "Recycle Bin"
     }
@@ -1080,6 +1081,313 @@
     "noBookmarks":       "No bookmarks yet. Mark a page to come back to it.",
     "removeBookmark":    "Remove bookmark",
     "continueTitle":     "Continue reading"
+  },
+  "imports": {
+    "eyebrow": "Members",
+    "title": "Import",
+    "subtitle": "Add or update many members at once from a spreadsheet: a class list, a staff list, a year's enrolment.",
+    "back": "All imports",
+    "loadFailed": "This import could not be loaded",
+    "notFound": "This import no longer exists",
+    "notFoundHint": "It may have been deleted. The members it added are still there.",
+    "draftIntro_one": "1 row read. Check the columns and the rows below, then start the import: nothing is saved before that.",
+    "draftIntro_other": "{{count}} rows read. Check the columns and the rows below, then start the import: nothing is saved before that.",
+    "rowsInList_one": "1 row in the list.",
+    "rowsInList_other": "{{count}} rows in the list.",
+    "saveFailed": "This change could not be saved",
+    "upload": {
+      "title": "Import a list",
+      "hint": "An Excel workbook (.xlsx, .xls), an OpenDocument sheet (.ods) or a CSV file, up to 10 MB.",
+      "drop": "Drop the file here, or",
+      "choose": "Choose a file",
+      "needs": "Each person needs a name, and a matricule or an email to sign in with. Title rows above the headings are fine.",
+      "reading": "Reading the list…",
+      "tooBig": "The file is larger than 10 MB. Split the list into several files.",
+      "failed": "The list could not be read"
+    },
+    "list": {
+      "title": "Earlier imports",
+      "empty": "No imports yet",
+      "emptyHint": "Lists you import appear here, with what each one did.",
+      "file": "File",
+      "result": "Result",
+      "when": "Uploaded",
+      "status": "Status",
+      "by": "by {{name}}",
+      "rows_one": "1 row",
+      "rows_other": "{{count}} rows",
+      "loadFailed": "Earlier imports could not be loaded"
+    },
+    "counts": {
+      "created_one": "1 added",
+      "created_other": "{{count}} added",
+      "updated_one": "1 updated",
+      "updated_other": "{{count}} updated",
+      "failed_one": "1 not imported",
+      "failed_other": "{{count}} not imported",
+      "deactivated_one": "1 switched off",
+      "deactivated_other": "{{count}} switched off",
+      "nothing": "Nothing changed"
+    },
+    "status": {
+      "DRAFT": "Not started",
+      "RUNNING": "Running",
+      "RUNNING_AT": "Running · {{done}}/{{total}}",
+      "DONE": "Done",
+      "FAILED": "Stopped"
+    },
+    "source": {
+      "sheetAndRow": "Sheet “{{sheet}}”, headings on line {{row}}",
+      "row": "Headings on line {{row}}",
+      "hint": "Not the right sheet or headings? Change them here.",
+      "sheet": "Sheet",
+      "whichRow": "Which line holds the headings?",
+      "lost": "Rows above the headings are left out. Changing the sheet or the headings undoes corrections made to rows."
+    },
+    "columns": {
+      "title": "Columns",
+      "hint": "Say what each column holds. Libroware has guessed from the headings, and remembers your choices for the next list.",
+      "missingName": "Choose the column with the names: a full name, or the last name (and first names).",
+      "missingSignIn": "Choose the column with matricules or emails: members sign in with one, and it is how people already here are recognised.",
+      "noHeading": "(no heading)",
+      "empty": "Empty",
+      "fieldFor": "What column {{column}} holds",
+      "leaveOut": "Leave out"
+    },
+    "fields": {
+      "FULL_NAME": "Full name (surname and first names)",
+      "LAST_NAME": "Last name",
+      "FIRST_NAME": "First names",
+      "MATRICULE": "Matricule",
+      "EMAIL": "Email",
+      "PHONE": "Phone",
+      "GENDER": "Gender",
+      "NATIONALITY": "Nationality",
+      "CATEGORY": "Category (student, teacher…)",
+      "UNIT": "Programme or department",
+      "LEVEL": "Level (students)",
+      "POSITION": "Position (teachers and staff)",
+      "ORGANISATION": "Organisation (visitors)",
+      "ID_NUMBER": "ID document number (visitors)",
+      "BIRTH_DATE": "Date of birth (password rules only)"
+    },
+    "options": {
+      "title": "Options",
+      "category": "Category",
+      "categoryHint": "For rows that do not say. People already in Libroware keep theirs.",
+      "passwords": "First passwords",
+      "passwordsHint_one": "Everyone chooses their own password when they first sign in. A first password stops working after {{count}} day.",
+      "passwordsHint_other": "Everyone chooses their own password when they first sign in. A first password stops working after {{count}} days.",
+      "random": "Random",
+      "pattern": "Follow a rule",
+      "randomHint": "Each person gets their own, easy to read off a slip.",
+      "forExample": "For example:",
+      "rule": "Rule",
+      "problem": {
+        "EMPTY": "Write the rule, or choose random passwords.",
+        "TOO_LONG": "60 characters at most.",
+        "UNKNOWN": "Only the parts below can be used.",
+        "BRACE": "A part is missing a { or a }."
+      },
+      "parts": {
+        "MATRICULE": "Their matricule",
+        "LASTNAME": "Their last name, in capitals",
+        "FIRSTNAME": "Their first name",
+        "INITIALS": "Their initials",
+        "BIRTHYEAR": "Their year of birth",
+        "YEAR": "This year",
+        "RANDOM4": "Four random digits"
+      },
+      "partsHint": "Tap a part to add it. Letters and digits you type are kept as they are.",
+      "example": "For the first person added:",
+      "strength": {
+        "SAME_FOR_ALL": {
+          "title": "Everyone would get the same password",
+          "text": "Anyone could sign in as anyone else until they change it. Add {RANDOM4}, or a part of their own."
+        },
+        "GUESSABLE": {
+          "title": "Classmates could guess these passwords",
+          "text": "Names and matricules are known to everyone around them. Add {RANDOM4} to make each password their own."
+        },
+        "WEAK": {
+          "title": "Easy to guess for those who know them",
+          "text": "A year of birth is known to friends and family. Adding {RANDOM4} makes these passwords safe."
+        }
+      }
+    },
+    "rollover": {
+      "label": "New school year: switch off students missing from this list",
+      "hint": "Students not on the list can no longer sign in or borrow. Nothing is deleted: each can be switched back on, and comes back on with the next list that names them.",
+      "count_zero": "No student would be switched off",
+      "count_one": "1 student would be switched off",
+      "count_other": "{{count}} students would be switched off",
+      "more_one": "and 1 more.",
+      "more_other": "and {{count}} more.",
+      "nothingDeleted": "Their records, loans and history are kept.",
+      "confirmTitle_zero": "Start the import?",
+      "confirmTitle_one": "Switch off 1 student?",
+      "confirmTitle_other": "Switch off {{count}} students?",
+      "confirmText": "Students missing from this list will no longer be able to sign in or borrow once the import ends. Nothing is deleted, and each can be switched back on.",
+      "confirm": "Import and switch off",
+      "resumeTitle": "Carry on with the import?",
+      "resumeText": "Once the rest of the list is imported, students missing from it are switched off, as confirmed when it started."
+    },
+    "check": {
+      "title": "Check the rows",
+      "hint": "What each row will do. Nothing is saved yet: correct a row, or leave it out.",
+      "filter": {
+        "ALL": "All · {{count}}",
+        "CREATE": "To add · {{count}}",
+        "UPDATE": "To update · {{count}}",
+        "UNCHANGED": "Up to date · {{count}}",
+        "ERROR": "Problems · {{count}}",
+        "EXCLUDED": "Left out · {{count}}"
+      },
+      "failed": "The rows could not be checked",
+      "none": "No rows here",
+      "line": "Line",
+      "lineN": "Line {{line}}",
+      "person": "Person",
+      "outcome": "What happens",
+      "notes": "Notes",
+      "actions": "Actions",
+      "edit": "Correct this row",
+      "include": "Put back in the import",
+      "exclude": "Leave out of the import"
+    },
+    "outcome": {
+      "CREATE": "To add",
+      "UPDATE": "To update",
+      "UNCHANGED": "Up to date",
+      "ERROR": "Cannot import",
+      "EXCLUDED": "Left out",
+      "REACTIVATE": "To switch back on"
+    },
+    "edit": {
+      "title": "Correct line {{line}}",
+      "save": "Save",
+      "hint": "Corrections change this import only, not the file."
+    },
+    "start": {
+      "summary": "{{create}} to add, {{update}} to update",
+      "errorsLeft_one": "1 row with a problem is left out",
+      "errorsLeft_other": "{{count}} rows with a problem are left out",
+      "rollover_zero": "no student switched off",
+      "rollover_one": "1 student switched off",
+      "rollover_other": "{{count}} students switched off",
+      "checking": "Checking the rows…",
+      "button": "Start the import"
+    },
+    "running": {
+      "title": "Importing…",
+      "progress": "{{done}} of {{total}} rows",
+      "hint": "You can leave this page: the import carries on, and this page shows where it got to when you come back."
+    },
+    "failed": {
+      "title": "The import stopped after {{done}} of {{total}} rows",
+      "resume": "Carry on"
+    },
+    "done": {
+      "title": "Import finished",
+      "when": "Finished {{when}}.",
+      "created": "Added",
+      "updated": "Updated",
+      "skipped": "Up to date or left out",
+      "failed": "Not imported",
+      "deactivated_zero": "No student was switched off",
+      "deactivated_one": "1 student was switched off",
+      "deactivated_other": "{{count}} students were switched off",
+      "deactivatedHint": "Students missing from the list can no longer sign in or borrow. Find them under Users, filtered by Inactive, to switch one back on."
+    },
+    "passwords": {
+      "title": "First passwords",
+      "hint_one": "Hand each new member their slip. Only passwords not yet changed are listed. They are forgotten {{count}} day after the import.",
+      "hint_other": "Hand each new member their slip. Only passwords not yet changed are listed. They are forgotten {{count}} days after the import.",
+      "forgotten": "The first passwords are no longer kept. Staff can set a new one from a member's page.",
+      "print": "Print slips",
+      "forget": "Forget passwords",
+      "forgetTitle": "Forget the first passwords?",
+      "forgetText": "They can no longer be printed or downloaded. They keep working until each member changes theirs, or until they lapse."
+    },
+    "download": {
+      "xlsx": "Excel",
+      "csv": "CSV"
+    },
+    "report": {
+      "title": "Report",
+      "filter": {
+        "ALL": "All · {{count}}",
+        "CREATED": "Added · {{count}}",
+        "UPDATED": "Updated · {{count}}",
+        "FAILED": "Not imported · {{count}}"
+      },
+      "failed": "The report could not be loaded",
+      "none": "No rows here",
+      "result": "Result",
+      "details": "Details"
+    },
+    "result": {
+      "CREATED": "Added",
+      "UPDATED": "Updated",
+      "UNCHANGED": "Up to date",
+      "EXCLUDED": "Left out",
+      "FAILED": "Not imported"
+    },
+    "discard": {
+      "button": "Discard this list",
+      "title": "Discard this list?",
+      "text": "Nothing has been imported from it. The choices and corrections made here are lost.",
+      "confirm": "Discard"
+    },
+    "delete": {
+      "button": "Delete this import",
+      "title": "Delete this import?",
+      "text": "Its report and any first passwords kept are deleted. The members it added or updated stay as they are.",
+      "confirm": "Delete",
+      "done": "Import deleted"
+    },
+    "slips": {
+      "title": "Password slips",
+      "count_one": "1 slip, 8 to a page",
+      "count_other": "{{count}} slips, 8 to a page",
+      "print": "Print",
+      "failed": "The slips could not be loaded",
+      "none": "No first passwords left to print",
+      "noneHint": "Every member has chosen their own, or their first password has lapsed.",
+      "hint": "Cut along the dashed lines and hand each person their own slip.",
+      "close": "Close",
+      "matricule": "Matricule",
+      "email": "Email",
+      "password": "Password",
+      "signInAt": "Sign in at",
+      "note": "At your first sign-in you will choose your own password. This one stops working on {{date}}.",
+      "noteNoDate": "At your first sign-in you will choose your own password."
+    },
+    "codes": {
+      "MATRICULE_INVALID": "“{{value}}” is not a matricule: letters, digits and . _ / - only, 40 characters at most.",
+      "EMAIL_INVALID": "“{{value}}” is not an email address.",
+      "PHONE_IGNORED": "“{{value}}” is not a phone number: left out.",
+      "GENDER_IGNORED": "“{{value}}” is not a gender Libroware records: left out.",
+      "NATIONALITY_IGNORED": "“{{value}}” is not a country Libroware knows: left out.",
+      "CATEGORY_UNKNOWN": "“{{value}}” is not a category: the import's category is used.",
+      "UNIT_AMBIGUOUS": "Several units are called “{{value}}”: kept as text.",
+      "UNIT_NOT_FOUND": "“{{value}}” is not in the academic structure: kept as text.",
+      "LEVEL_NOT_FOUND": "“{{value}}” is not one of the levels: kept as text.",
+      "DUPLICATE_IN_LIST": "Also on line {{value}} of this list.",
+      "EMAIL_TAKEN": "This email belongs to {{value}}.",
+      "IN_RECYCLE_BIN": "{{value}} is in the recycle bin: restore them first.",
+      "STAFF_ACCOUNT": "{{value}} is a staff account: imports do not change staff accounts.",
+      "NAME_MISSING": "A name is missing.",
+      "NAME_MISSING_LAST_NAME": "The last name is missing.",
+      "NAME_MISSING_FIRST_NAME": "The first names are missing.",
+      "NAME_TOO_LONG": "The name is too long (100 characters at most).",
+      "SIGN_IN_MISSING": "No matricule or email to sign in with.",
+      "STUDENT_MATRICULE_MISSING": "A student needs a matricule.",
+      "PASSWORD_PART_MISSING": "The password rule needs {{value}}, which this row does not have.",
+      "PASSWORD_TOO_SHORT": "The password rule gives this person fewer than 8 characters.",
+      "REACTIVATE": "Switched off until now: the import switches this account back on.",
+      "TAKEN_MEANWHILE": "Someone with this matricule or email was added while the import ran."
+    }
   },
   "lang": {
     "switch": "Français",

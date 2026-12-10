@@ -14,6 +14,7 @@ import { ebookResolvers } from "./ebook.js";
 import { borrowResolvers } from "./borrow.js";
 import { authorResolvers, categoryResolvers } from "./catalog.js";
 import { fineResolvers } from "./fine.js";
+import { importResolvers } from "./imports.js";
 import { institutionResolvers } from "./institution.js";
 import { notificationResolvers } from "./notification.js";
 import { reservationResolvers } from "./reservation.js";
@@ -40,6 +41,7 @@ const modules: ResolverMap[] = [
   academicResolvers,
   storageResolvers,
   ebookResolvers,
+  importResolvers,
 ];
 
 function merge(maps: ResolverMap[]): ResolverMap {

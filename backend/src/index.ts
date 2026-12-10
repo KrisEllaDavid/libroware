@@ -29,6 +29,8 @@ import { webManifest } from "./services/branding.js";
 import { getInstitution } from "./services/institution.js";
 import { adoptLegacyFiles } from "./services/storage/adopt.js";
 import { ebookUploads } from "./services/ebooks/upload.js";
+import { importRoutes } from "./services/imports/routes.js";
+import { recoverImports, startImportHousekeeping } from "./services/imports/run.js";
 import { ChangeSet, closeStreams, eventsRoute, publish } from "./services/live.js";
 import { sessionViewer } from "./services/session.js";
 import { startRemoteCopier } from "./services/storage/remote.js";
@@ -112,6 +114,7 @@ const EXPECTED_ERRORS = new Set(["BAD_USER_INPUT", "UNAUTHENTICATED", "FORBIDDEN
 async function main(): Promise<void> {
   await checkStorage();
   await adoptLegacyFiles(db);
+  await recoverImports(db);
   const app = express();
   app.set("trust proxy", 1);
   app.disable("x-powered-by");
@@ -195,6 +198,9 @@ async function main(): Promise<void> {
   // E-book files, streamed to disk (the web app calls /api/uploads/...).
   app.use("/uploads", apiCors, globalLimiter, requestScope, ebookUploads(db));
 
+  // The import centre's files: lists in, reports and first passwords out (/api/imports/...).
+  app.use("/imports", apiCors, globalLimiter, requestScope, importRoutes(db));
+
   // Live updates: one stream per open tab (the web app calls /api/events).
   app.get("/events", apiCors, globalLimiter, eventsRoute(db));
 
@@ -224,6 +230,7 @@ async function main(): Promise<void> {
 
   startScheduler(db);
   startRemoteCopier(db);
+  startImportHousekeeping(db);
 
   const shutdown = (signal: string) => {
     console.log(`[api] ${signal} received, shutting down`);

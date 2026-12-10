@@ -12,6 +12,10 @@
  * the only way to test a late return without waiting for a real due date.
  * Development and staging databases only.
  *
+ * The import centre checks run a year rollover, which switches off every
+ * active student missing from the list; the ones this script did not create
+ * are switched back on at the end.
+ *
  * Covers are fetched from a small image server this script starts on
  * 127.0.0.1, standing in for OpenLibrary.
  *
@@ -27,6 +31,7 @@ import { XMLValidator } from "fast-xml-parser";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import sharp from "sharp";
+import * as XLSX from "xlsx";
 
 const API_URL = process.env.API_URL ?? "http://localhost:4000/graphql";
 const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
@@ -138,7 +143,17 @@ async function listen(token) {
 }
 
 const stamp = Date.now();
-const created = { users: [], books: [], restoreRules: null, removeLogo: null, restoreStructure: null, imageServer: null };
+const created = {
+  users: [],
+  books: [],
+  restoreRules: null,
+  removeLogo: null,
+  restoreStructure: null,
+  imageServer: null,
+  imports: [],
+  rollover: null,
+  importColumns: null,
+};
 
 /** A small PDF with `pages` pages; `locked` marks it encrypted, as a publisher's would be. */
 async function makePdf(pages, locked = false) {
@@ -1485,6 +1500,375 @@ async function main() {
       oldest.data.borrowsCount === times.length && nobody.data?.borrows.length === 0 && code(asMember) === "FORBIDDEN",
     JSON.stringify({ oldest, nobody, asMember }),
   );
+  // ── Import centre: a list of members, checked, run and reported ──────────
+  // The run includes a year rollover, which switches off every active student
+  // missing from the list; cleanup switches the ones this check did not create
+  // back on. Column headings learnt here are forgotten secondStart.
+  created.importColumns = await prisma.importColumn.findMany();
+  const IMPORTS = API_URL.replace(/\/graphql$/, "/imports");
+  const uploadList = async (bytes, name, token = admin.token) => {
+    const form = new FormData();
+    form.append("file", new Blob([bytes]), name);
+    const res = await fetch(`${IMPORTS}/members`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+    const body = await res.json().catch(() => ({}));
+    if (body.id) created.imports.push(body.id);
+    return { status: res.status, ...body };
+  };
+  const fetchImportFile = (path, token = admin.token) => fetch(`${IMPORTS}/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  const JOB = `id status sheet headerRow sheetNames rowCount excludedCount total processed created updated skipped failed deactivated
+    hasCredentials error columns { index letter heading field samples } options { category passwordMode passwordPattern rollover }`;
+  const getImport = (id, token = admin.token) => gql(`query J($id: ID!) { importJob(id: $id) { ${JOB} } }`, { id }, token);
+  const PREVIEW = `create update unchanged error excluded passwordStrength passwordExample rolloverCount rolloverSample { id }
+    rows { index line outcome firstName lastName matricule email changes messages { severity code value } }`;
+  const previewImport = (id) => gql(`query P($id: ID!) { importPreview(id: $id) { ${PREVIEW} } }`, { id }, admin.token);
+  const mapColumns = (id, mapping, options) =>
+    gql(
+      `mutation M($id: ID!, $m: [String]!, $o: MemberImportOptionsInput!) { mapImportColumns(id: $id, mapping: $m, options: $o) { id } }`,
+      { id, m: mapping, o: options },
+      admin.token,
+    );
+  const editRow = (id, index, change) =>
+    gql(
+      `mutation E($id: ID!, $n: Int!, $c: [ImportCellInput!], $x: Boolean) { editImportRow(id: $id, index: $n, cells: $c, excluded: $x) { excludedCount } }`,
+      { id, n: index, c: change.cells ?? null, x: change.excluded ?? null },
+      admin.token,
+    );
+  const startRun = (id, confirmRollover) =>
+    gql(`mutation S($id: ID!, $c: Boolean) { startImport(id: $id, confirmRollover: $c) { status } }`, { id, c: confirmRollover }, admin.token);
+  const waitForImport = async (id) => {
+    for (let i = 0; i < 150; i++) {
+      const job = (await getImport(id)).data?.importJob;
+      if (job?.status !== "RUNNING") return job;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return null;
+  };
+  const credentialsOf = async (id) =>
+    (await gql(`query C($id: ID!) { importCredentials(id: $id) { memberId matricule password expiresAt } }`, { id }, admin.token)).data
+      ?.importCredentials;
+
+  // A student the list leaves out (the rollover switches them off), and one
+  // switched off last year who is back on it.
+  const importStudent = async (suffix, lastName) => {
+    const r = await gql(
+      `mutation C($i: UserCreateInput!) { createUser(input: $i) { id } }`,
+      { i: { password: memberPw, firstName: "Smoke", lastName, matricule: `IMP${stamp}-${suffix}`, requiresPasswordChange: false } },
+      admin.token,
+    );
+    if (!r.data) throw new Error(`createUser failed: ${message(r)}`);
+    created.users.push(r.data.createUser.id);
+    return r.data.createUser.id;
+  };
+  const leaverId = await importStudent("L", "Leaver");
+  const returningId = await importStudent("R", "Back");
+  await setInactive(returningId, true);
+  const listed1 = await prisma.user.findUnique({ where: { id: m1.id }, select: { matricule: true, firstName: true, lastName: true, phone: true } });
+
+  // As lists come: a notes sheet, then the list under a title, names in one column.
+  const listRows = [
+    ["N°", "Matricule", "Noms et Prénoms", "Sexe", "Filière", "Niveau", "Téléphone", "Date de naissance", "E-mail", "Provenance"],
+    [1, `IMP${stamp}-A`, "NKOULOU Aïcha Marie", "F", "Informatique", "L2", "", "2004-03-12", "", "Cameroun"],
+    [2, listed1.matricule, `${listed1.lastName} ${listed1.firstName}`, "", "", "", "699 22 33 44", "", "", ""],
+    [3, `IMP${stamp}-C`, "OWONO PAUL ERIC", "M", "", "", "", "", `Owono-${stamp}@Check.local`, ""],
+    [4, `IMP${stamp}-A`, "ATANGANA Paul", "M", "", "", "", "", "", ""],
+    [5, "", "Fotso Brice", "M", "", "", "", "", "not-an-email", ""],
+    [6, "", "Librarian Desk", "", "", "", "", "", libEmail, ""],
+    [7, `IMP${stamp}-R`, "Back Smoke", "", "", "", "", "", "", ""],
+  ];
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([["Notes"], ["Liste reçue du secrétariat"]]), "Notes");
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([["UNIVERSITÉ DE TEST"], ["Liste des étudiants, L2"], [], ...listRows]), "L2 INFO");
+  const listBytes = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+
+  const libUpload = await uploadList(listBytes, "liste.xlsx", lib.token);
+  const libJobs = await gql(`{ importJobs { id } }`, {}, lib.token);
+  const notList = await uploadList(await sharp({ create: { width: 4, height: 4, channels: 3, background: "#000" } }).png().toBuffer(), "photo.xlsx");
+  check(
+    "only admins import lists, and a file that is not a list is refused",
+    libUpload.status === 403 && code(libJobs) === "FORBIDDEN" && notList.status === 422 && !!notList.error,
+    JSON.stringify({ libUpload, libJobs, notList }),
+  );
+
+  const uploaded = await uploadList(listBytes, "liste L2 Informatique.xlsx");
+  const importId = uploaded.id;
+  const job = (await getImport(importId)).data?.importJob;
+  const fields = job?.columns.map((c) => c.field);
+  check(
+    "an uploaded list is read from its biggest sheet, below its title, columns matched to fields",
+    uploaded.status === 201 &&
+      job.sheet === 1 &&
+      job.headerRow === 2 &&
+      job.rowCount === 7 &&
+      JSON.stringify(fields) ===
+        JSON.stringify([null, "MATRICULE", "FULL_NAME", "GENDER", "UNIT", "LEVEL", "PHONE", "BIRTH_DATE", "EMAIL", null]),
+    JSON.stringify({ uploaded, job }),
+  );
+
+  const first = (await previewImport(importId)).data?.importPreview;
+  const row = (i) => first?.rows.find((r) => r.index === i);
+  const has = (r, severity, c, value) => r?.messages.some((m) => m.severity === severity && m.code === c && (value === undefined || m.value === value));
+  check(
+    "the check (nothing written) says what each row will do",
+    first?.create === 2 && first.update === 2 && first.error === 3 && first.rolloverCount === 0,
+    JSON.stringify(first),
+  );
+  check(
+    "names in one column are split, the surname in capitals, and a name all in capitals is calmed",
+    row(0)?.line === 5 &&
+      row(0).lastName === "NKOULOU" &&
+      row(0).firstName === "Aïcha Marie" &&
+      row(2)?.lastName === "OWONO" &&
+      row(2).firstName === "Paul Eric" &&
+      row(2).email === `owono-${stamp}@check.local`,
+    JSON.stringify([row(0), row(2)]),
+  );
+  check(
+    "a member already there is matched by matricule, and only what differs is updated",
+    row(1)?.outcome === "UPDATE" && JSON.stringify(row(1).changes) === '["PHONE"]',
+    JSON.stringify(row(1)),
+  );
+  check(
+    "a student switched off is switched back on by the import",
+    row(6)?.outcome === "UPDATE" && has(row(6), "INFO", "REACTIVATE"),
+    JSON.stringify(row(6)),
+  );
+  check(
+    "rows that cannot be imported say why: twice in the list, not an email, a staff account",
+    has(row(3), "ERROR", "DUPLICATE_IN_LIST", "5") && has(row(4), "ERROR", "EMAIL_INVALID") && has(row(5), "ERROR", "STAFF_ACCOUNT"),
+    JSON.stringify([row(3), row(4), row(5)]),
+  );
+
+  const fixed = await editRow(importId, 3, { cells: [{ column: 1, value: `IMP${stamp}-D` }] });
+  const left = await editRow(importId, 4, { excluded: true });
+  const longCell = await editRow(importId, 3, { cells: [{ column: 2, value: "x".repeat(301) }] });
+  const afterEdit = (await previewImport(importId)).data?.importPreview;
+  check(
+    "a row is corrected or left out before the import runs",
+    !!fixed.data &&
+      left.data?.editImportRow.excludedCount === 1 &&
+      code(longCell) === "BAD_USER_INPUT" &&
+      afterEdit?.create === 3 &&
+      afterEdit.excluded === 1 &&
+      afterEdit.error === 1,
+    JSON.stringify({ fixed, left, longCell, afterEdit }),
+  );
+
+  const mapping = [...fields.slice(0, 9), "NATIONALITY"];
+  const options = (passwordMode, passwordPattern, rollover = false) => ({ category: "STUDENT", passwordMode, passwordPattern, rollover });
+  const unknownPart = await mapColumns(importId, mapping, options("PATTERN", "{MATRICULE}{NOPE}"));
+  const twice = await mapColumns(importId, [...mapping.slice(0, 9), "EMAIL"], options("RANDOM", "{MATRICULE}-{RANDOM4}"));
+  check(
+    "a password rule with an unknown part, or two columns for one field, are refused",
+    code(unknownPart) === "BAD_USER_INPUT" && code(twice) === "BAD_USER_INPUT",
+    JSON.stringify({ unknownPart, twice }),
+  );
+  await mapColumns(importId, mapping, options("PATTERN", "{MATRICULE}"));
+  const guessable = (await previewImport(importId)).data?.importPreview;
+  await mapColumns(importId, mapping, options("PATTERN", "{INITIALS}-{RANDOM4}"));
+  const short = (await previewImport(importId)).data?.importPreview;
+  check(
+    "a password rule others could guess is flagged, and one too short stops the rows it would apply to",
+    guessable?.passwordStrength === "GUESSABLE" &&
+      guessable.passwordExample === `IMP${stamp}-A` &&
+      short?.create === 0 &&
+      short.rows.filter((r) => has(r, "ERROR", "PASSWORD_TOO_SHORT")).length === 3,
+    JSON.stringify({ guessable, short }),
+  );
+
+  // The rollover, checked: every active student but the ones on the list.
+  const activeStudents = { category: "STUDENT", role: "USER", deletedAt: null, inactiveAt: null };
+  const activeBefore = await prisma.user.findMany({ where: activeStudents, select: { id: true } });
+  created.rollover = activeBefore.map((u) => u.id).filter((id) => id !== leaverId);
+  await mapColumns(importId, mapping, options("RANDOM", "{MATRICULE}-{RANDOM4}", true));
+  const planned = (await previewImport(importId)).data?.importPreview;
+  const expectedOff = activeBefore.filter((u) => u.id !== m1.id).length;
+  check(
+    "the year rollover first says how many students it would switch off",
+    planned?.passwordStrength === null &&
+      planned.rolloverCount === expectedOff &&
+      planned.rolloverSample.some((u) => u.id === leaverId) &&
+      !planned.rolloverSample.some((u) => u.id === m1.id),
+    JSON.stringify({ planned, expectedOff }),
+  );
+
+  const leaverSession = (await signIn(`IMP${stamp}-L`, memberPw)).data?.login.token;
+  const leaverStream = await listen(leaverSession);
+  await leaverStream.next((e) => e.event === "ready");
+  const unconfirmed = await startRun(importId, false);
+  const started = await startRun(importId, true);
+  const secondStart = await startRun(importId, true);
+  check(
+    "the rollover runs only once confirmed, and one import runs at a time",
+    code(unconfirmed) === "BAD_USER_INPUT" && started.data?.startImport.status === "RUNNING" && code(secondStart) === "BAD_USER_INPUT",
+    JSON.stringify({ unconfirmed, started, secondStart }),
+  );
+  const done = await waitForImport(importId);
+  check(
+    "the import runs in the background and counts what it did",
+    done?.status === "DONE" &&
+      done.processed === 7 &&
+      done.created === 3 &&
+      done.updated === 2 &&
+      done.skipped === 1 &&
+      done.failed === 1 &&
+      done.deactivated === expectedOff &&
+      done.hasCredentials === true,
+    JSON.stringify(done),
+  );
+
+  const added = await prisma.user.findMany({
+    where: { matricule: { in: [`IMP${stamp}-A`, `IMP${stamp}-C`, `IMP${stamp}-D`] } },
+    orderBy: { matricule: "asc" },
+  });
+  // The rules check above changed the number of days (put back at the end).
+  const daysNow = (await gql(`{ institution { initialPasswordDays } }`)).data?.institution.initialPasswordDays;
+  const addedDays = added.map((u) => (u.passwordExpiresAt - Date.now()) / 86_400_000);
+  check(
+    "members added must change their first password, which lapses like any other",
+    added.length === 3 &&
+      added.every((u) => u.requiresPasswordChange && u.role === "USER" && u.category === "STUDENT") &&
+      addedDays.every((d) => Math.abs(d - daysNow) < 0.01) &&
+      added[0].nationality === "CM" &&
+      added[0].gender === "FEMALE" &&
+      added[1].email === `owono-${stamp}@check.local`,
+    JSON.stringify({ added, daysNow }),
+  );
+  const [m1After, returning, leaver] = await Promise.all(
+    [m1.id, returningId, leaverId].map((id) => prisma.user.findUnique({ where: { id }, select: { phone: true, inactiveAt: true } })),
+  );
+  const leaverClosed = await leaverStream.closes(5000);
+  leaverStream.close();
+  check(
+    "members on the list are updated or switched back on; students missing from it are switched off at once",
+    m1After.phone !== listed1.phone && /699/.test(m1After.phone) && returning.inactiveAt === null && !!leaver.inactiveAt && leaverClosed,
+    JSON.stringify({ m1After, returning, leaver, leaverClosed }),
+  );
+
+  const slips = await credentialsOf(importId);
+  const slipA = slips?.find((c) => c.matricule === `IMP${stamp}-A`);
+  const firstSignIn = slipA ? await signIn(slipA.matricule, slipA.password) : null;
+  const ownChosen = firstSignIn?.data
+    ? await gql(
+        `mutation U($id: ID!) { updateUser(id: $id, input: { password: "Own-Pass-123" }) { requiresPasswordChange } }`,
+        { id: firstSignIn.data.login.user.id },
+        firstSignIn.data.login.token,
+      )
+    : null;
+  const slipsAfter = await credentialsOf(importId);
+  check(
+    "first passwords are kept for slips, sign in, and drop off the list once changed",
+    slips?.length === 3 &&
+      slips.every((c) => /^[a-z2-9]{4}-[a-z2-9]{4}$/.test(c.password) && !!c.expiresAt) &&
+      !!firstSignIn?.data &&
+      ownChosen?.data?.updateUser.requiresPasswordChange === false &&
+      slipsAfter?.length === 2 &&
+      !slipsAfter.some((c) => c.matricule === `IMP${stamp}-A`),
+    JSON.stringify({ slips, firstSignIn, ownChosen, slipsAfter }),
+  );
+
+  const failedRows = await gql(
+    `query R($id: ID!) { all: importReport(id: $id) { index } failed: importReport(id: $id, result: FAILED) { line result code } }`,
+    { id: importId },
+    admin.token,
+  );
+  check(
+    "the report lists every row, and says why a row was not imported",
+    failedRows.data?.all.length === 7 &&
+      failedRows.data.failed.length === 1 &&
+      failedRows.data.failed[0].line === 10 &&
+      failedRows.data.failed[0].code === "STAFF_ACCOUNT",
+    JSON.stringify(failedRows),
+  );
+  const reportXlsx = await fetchImportFile(`${importId}/report`);
+  const reportSheet = XLSX.read(Buffer.from(await reportXlsx.arrayBuffer()));
+  const reportTable = XLSX.utils.sheet_to_json(reportSheet.Sheets[reportSheet.SheetNames[0]], { header: 1 });
+  const reportCsv = await fetchImportFile(`${importId}/report?format=csv&lang=fr`);
+  // Read as bytes: text() would drop the BOM this checks for.
+  const reportText = Buffer.from(await reportCsv.arrayBuffer()).toString("utf8");
+  const slipsCsv = await (await fetchImportFile(`${importId}/credentials?format=csv`)).text();
+  const libReport = await fetchImportFile(`${importId}/report`, lib.token);
+  check(
+    "the report and the first passwords download as Excel or CSV (French with semicolons), for admins only",
+    reportXlsx.status === 200 &&
+      JSON.stringify(reportTable[0]) === '["Line","Name","Matricule","Email","Result","Details"]' &&
+      reportTable.length === 8 &&
+      reportTable.some((r) => r[0] === 10 && r[4] === "Not imported") &&
+      /attachment; filename="import-report-\d{4}-\d{2}-\d{2}\.xlsx"/.test(reportXlsx.headers.get("content-disposition")) &&
+      reportCsv.headers.get("content-type").startsWith("text/csv") &&
+      reportText.startsWith("﻿Ligne;Nom;Matricule;E-mail;Résultat;Détails") &&
+      reportText.includes("Non importé") &&
+      slipsAfter.every((c) => slipsCsv.includes(c.password)) &&
+      !slipsCsv.includes(slipA?.password ?? "-") &&
+      libReport.status === 403,
+    JSON.stringify({ reportTable, reportText, slipsCsv, libReport: libReport.status }),
+  );
+
+  const rerun = await startRun(importId, true);
+  const same = await uploadList(listBytes, "liste L2 Informatique.xlsx");
+  const sameJob = (await getImport(same.id)).data?.importJob;
+  const samePreview = (await previewImport(same.id)).data?.importPreview;
+  const nothingToDo = await startRun(same.id, false);
+  check(
+    "an import runs once; the same list again changes nothing, and is not started",
+    code(rerun) === "BAD_USER_INPUT" &&
+      sameJob?.columns[9].field === "NATIONALITY" &&
+      samePreview?.create === 0 &&
+      samePreview.update === 0 &&
+      samePreview.unchanged === 4 &&
+      code(nothingToDo) === "BAD_USER_INPUT",
+    JSON.stringify({ rerun, sameJob, samePreview, nothingToDo }),
+  );
+
+  // A CSV from older software: Windows-1252, semicolons, a heading only this
+  // library uses (learnt from the import above).
+  const csv = `Provenance;Matricule;Nom;Prénom\r\nGabon;IMP${stamp}-Y;ESSOMBA;Hélène\r\nTchad;IMP${stamp}-Z;ABENA;Noël\r\n`;
+  const fromCsv = await uploadList(Buffer.from(csv, "latin1"), "liste.csv");
+  const csvJob = (await getImport(fromCsv.id)).data?.importJob;
+  check(
+    "a CSV in Windows-1252 with semicolons is read, and headings mapped before are remembered",
+    fromCsv.status === 201 &&
+      JSON.stringify(csvJob?.columns.map((c) => c.field)) === '["NATIONALITY","MATRICULE","LAST_NAME","FIRST_NAME"]' &&
+      csvJob.columns[3].samples.includes("Hélène"),
+    JSON.stringify({ fromCsv, csvJob }),
+  );
+  // As if the server had stopped after the first row: started secondStart, it carries on.
+  await prisma.importJob.update({
+    where: { id: fromCsv.id },
+    data: {
+      status: "FAILED",
+      processed: 1,
+      created: 1,
+      startedAt: new Date(),
+      report: [{ index: 0, result: "CREATED", memberId: null, name: "Hélène ESSOMBA", matricule: `IMP${stamp}-Y`, email: null }],
+    },
+  });
+  const resumed = await startRun(fromCsv.id, false);
+  const resumedJob = await waitForImport(fromCsv.id);
+  const resumedRows = await prisma.user.findMany({ where: { matricule: { in: [`IMP${stamp}-Y`, `IMP${stamp}-Z`] } }, select: { matricule: true } });
+  check(
+    "an import cut short carries on from where it stopped, without doing rows twice",
+    resumed.data?.startImport.status === "RUNNING" &&
+      resumedJob?.status === "DONE" &&
+      resumedJob.processed === 2 &&
+      resumedJob.created === 2 &&
+      resumedRows.length === 1 &&
+      resumedRows[0].matricule === `IMP${stamp}-Z`,
+    JSON.stringify({ resumed, resumedJob, resumedRows }),
+  );
+
+  const forgot = await gql(`mutation F($id: ID!) { forgetImportCredentials(id: $id) { hasCredentials } }`, { id: importId }, admin.token);
+  const forgotten = await credentialsOf(importId);
+  const deleted = await gql(`mutation D($id: ID!) { deleteImport(id: $id) }`, { id: importId }, admin.token);
+  const deletedJob = await getImport(importId);
+  check(
+    "first passwords can be forgotten, and an import deleted (its members stay)",
+    forgot.data?.forgetImportCredentials.hasCredentials === false &&
+      forgotten?.length === 0 &&
+      deleted.data?.deleteImport === true &&
+      deletedJob.data?.importJob === null &&
+      (await prisma.user.count({ where: { id: { in: added.map((u) => u.id) } } })) === 3,
+    JSON.stringify({ forgot, forgotten, deleted, deletedJob }),
+  );
 }
 
 async function cleanup() {
@@ -1493,6 +1877,17 @@ async function cleanup() {
   if (created.restoreStructure) await created.restoreStructure();
   if (created.removeLogo) await created.removeLogo();
   created.imageServer?.close();
+  // The import centre: its jobs, the headings it learnt, the students its
+  // rollover switched off, and the members it added (found by matricule, in
+  // case a run stopped before the check could note them).
+  if (created.imports.length) await prisma.importJob.deleteMany({ where: { id: { in: created.imports } } });
+  if (created.rollover) await prisma.user.updateMany({ where: { id: { in: created.rollover } }, data: { inactiveAt: null } });
+  if (created.importColumns) {
+    await prisma.importColumn.deleteMany({});
+    await prisma.importColumn.createMany({ data: created.importColumns });
+  }
+  const imported = await prisma.user.findMany({ where: { matricule: { startsWith: `IMP${stamp}-` } }, select: { id: true } });
+  created.users.push(...imported.map((u) => u.id));
   // Direct deletes: the checks above are what is being tested, not deletion.
   for (const id of created.users) {
     await prisma.notification.deleteMany({ where: { userId: id } });

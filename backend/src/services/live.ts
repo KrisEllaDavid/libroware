@@ -37,9 +37,11 @@ const PERSONAL = new Set(["User", "Borrow", "Reservation", "Fine", "Notification
 /**
  * Never announced: reading positions are saved every few pages, a file comes
  * with the record that shows it, and the audit log is written beside every
- * change it records. A model in none of these lists is announced to staff.
+ * change it records. An import is saved at every correction and every batch;
+ * its own screen follows it (the members it writes are announced as usual).
+ * A model in none of these lists is announced to staff.
  */
-const QUIET = new Set(["ReadingProgress", "StoredFile", "AuditLog"]);
+const QUIET = new Set(["ReadingProgress", "StoredFile", "AuditLog", "ImportJob", "ImportColumn"]);
 
 const WRITES = new Set([
   "create", "createMany", "createManyAndReturn",

@@ -69,6 +69,7 @@ model User {
   notifications   Notification[]
   readingProgress ReadingProgress[]
   bookmarks       Bookmark[]
+  importsStarted  ImportJob[]       @relation("ImportsStarted")
 
   @@index([role])
   @@index([category])
@@ -473,4 +474,81 @@ model StoredFile {
 
   @@unique([driver, key])
   @@index([kind, createdAt])
+}
+
+/// What an import brings in.
+enum ImportKind {
+  MEMBERS
+}
+
+enum ImportStatus {
+  /// Uploaded: columns being mapped and rows checked. Nothing written yet.
+  DRAFT
+  RUNNING
+  DONE
+  /// Stopped part-way (the server restarted, or something failed). Starting
+  /// it again carries on from the first row not yet done.
+  FAILED
+}
+
+/// One import of a list, from upload to report. The rows are kept as read
+/// (all text), with the admin's corrections, until the import is deleted.
+model ImportJob {
+  id          String       @id @default(uuid())
+  kind        ImportKind
+  status      ImportStatus @default(DRAFT)
+  fileName    String
+  /// The uploaded file, read again when another sheet or header row is chosen.
+  source      Bytes
+  sheetNames  String[]
+  sheet       Int          @default(0)
+  /// Where the column headings are in the sheet; rows above are titles.
+  headerRow   Int          @default(0)
+  /// The column headings (string[]).
+  headers     Json
+  /// The rows below the headings, as text (string[][]), with corrections.
+  rows        Json
+  /// Each row's line number in the sheet, as the spreadsheet shows it.
+  lines       Int[]
+  /// Rows left out by the admin, by index into `rows`.
+  excluded    Int[]
+  /// One field name per column, or null for a column left out.
+  mapping     Json
+  /// Default category, password rule, year rollover.
+  options     Json
+  total       Int          @default(0)
+  processed   Int          @default(0)
+  created     Int          @default(0)
+  updated     Int          @default(0)
+  /// Already up to date, or left out by the admin.
+  skipped     Int          @default(0)
+  failed      Int          @default(0)
+  deactivated Int          @default(0)
+  /// One entry per row done: { index, outcome, memberId?, message? }.
+  report      Json?
+  /// The first passwords given, encrypted with a key derived from JWT_SECRET,
+  /// for printing slips. Forgotten on request, or once they have all lapsed.
+  credentials String?
+  error       String?
+  createdById String?
+  createdBy   User?        @relation("ImportsStarted", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  startedAt   DateTime?
+  finishedAt  DateTime?
+
+  @@index([kind, createdAt])
+  @@index([status])
+}
+
+/// The field a column heading was last mapped to, so that the next list with
+/// the same headings maps itself. An empty field: a column left out.
+model ImportColumn {
+  kind      ImportKind
+  /// Lower-case, without accents or punctuation.
+  heading   String
+  field     String
+  updatedAt DateTime   @updatedAt
+
+  @@id([kind, heading])
 }

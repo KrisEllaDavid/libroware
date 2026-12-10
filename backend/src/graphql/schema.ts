@@ -903,4 +903,220 @@ enum UploadType {
   PROFILE_PICTURE
   BOOK_COVER
 }
+
+# ── Import centre (admins only) ──────────────────────────────────────────────
+
+enum ImportKind {
+  MEMBERS
+}
+
+enum ImportStatus {
+  "Uploaded: columns being mapped and rows checked. Nothing written yet."
+  DRAFT
+  RUNNING
+  DONE
+  "Stopped part-way: starting it again carries on from where it stopped."
+  FAILED
+}
+
+"What a row will do, as the check (dry run) sees it."
+enum ImportOutcome {
+  CREATE
+  UPDATE
+  UNCHANGED
+  ERROR
+  EXCLUDED
+}
+
+"What a row did, once run."
+enum ImportResult {
+  CREATED
+  UPDATED
+  UNCHANGED
+  EXCLUDED
+  FAILED
+}
+
+enum PasswordMode {
+  RANDOM
+  PATTERN
+}
+
+enum MessageSeverity {
+  ERROR
+  WARNING
+  INFO
+}
+
+"A list being imported, from upload to report."
+type ImportJob {
+  id: ID!
+  kind: ImportKind!
+  status: ImportStatus!
+  fileName: String!
+  sheetNames: [String!]!
+  sheet: Int!
+  "Where the headings are: an index into topRows."
+  headerRow: Int!
+  "The first rows of the sheet as read (empty lines left out), to show where the headings are."
+  topRows: [[String!]!]!
+  "Each of topRows' line in the sheet, as the spreadsheet numbers them."
+  topLines: [Int!]!
+  columns: [ImportColumn!]!
+  "Rows below the headings."
+  rowCount: Int!
+  excludedCount: Int!
+  options: MemberImportOptions!
+  total: Int!
+  processed: Int!
+  created: Int!
+  updated: Int!
+  "Already up to date, or left out."
+  skipped: Int!
+  failed: Int!
+  "Students switched off by the year rollover."
+  deactivated: Int!
+  "Whether first passwords are kept to print or export."
+  hasCredentials: Boolean!
+  error: String
+  createdBy: User
+  createdAt: DateTime!
+  startedAt: DateTime
+  finishedAt: DateTime
+}
+
+type ImportColumn {
+  index: Int!
+  "A, B, C... as in the spreadsheet."
+  letter: String!
+  heading: String!
+  "The field this column fills, or null when it is left out."
+  field: String
+  "A few values from the column."
+  samples: [String!]!
+}
+
+type MemberImportOptions {
+  "For rows that do not say."
+  category: MemberCategory!
+  passwordMode: PasswordMode!
+  "Parts: {MATRICULE} {LASTNAME} {FIRSTNAME} {INITIALS} {BIRTHYEAR} {YEAR} {RANDOM4}."
+  passwordPattern: String!
+  "Switch off the students missing from this list."
+  rollover: Boolean!
+}
+
+input MemberImportOptionsInput {
+  category: MemberCategory!
+  passwordMode: PasswordMode!
+  passwordPattern: String!
+  rollover: Boolean!
+}
+
+"The check before an import runs (a dry run): nothing is written."
+type ImportPreview {
+  create: Int!
+  update: Int!
+  unchanged: Int!
+  error: Int!
+  excluded: Int!
+  "With a password rule: SAME_FOR_ALL, GUESSABLE or WEAK when it is easy to guess."
+  passwordStrength: String
+  "What the rule gives for the first person to be added."
+  passwordExample: String
+  "Students the rollover would switch off."
+  rolloverCount: Int!
+  rolloverSample: [User!]!
+  rows(outcome: ImportOutcome, skip: Int, take: Int): [ImportRow!]!
+  rowsCount(outcome: ImportOutcome): Int!
+}
+
+type ImportRow {
+  "Index into the list's rows."
+  index: Int!
+  "The row's line in the sheet."
+  line: Int!
+  outcome: ImportOutcome!
+  "Every cell of the row, as read (with corrections)."
+  cells: [String!]!
+  firstName: String!
+  lastName: String!
+  matricule: String
+  email: String
+  category: MemberCategory!
+  "The member this row matched."
+  memberId: ID
+  "For an update: the fields that change."
+  changes: [String!]!
+  messages: [ImportMessage!]!
+}
+
+type ImportMessage {
+  field: String
+  severity: MessageSeverity!
+  "Stable, for the screen to put in the admin's language."
+  code: String!
+  "In English."
+  text: String!
+  value: String
+}
+
+type ImportReportRow {
+  index: Int!
+  line: Int!
+  result: ImportResult!
+  name: String!
+  matricule: String
+  email: String
+  memberId: ID
+  code: String
+  text: String
+  "What the reason names: another row's line, someone's name."
+  value: String
+}
+
+"A first password still unused, for a slip."
+type ImportCredential {
+  memberId: ID!
+  firstName: String!
+  lastName: String!
+  matricule: String
+  email: String
+  category: MemberCategory!
+  "Their programme or department, and level, as the record has them."
+  unit: String
+  level: String
+  password: String!
+  expiresAt: DateTime
+}
+
+input ImportCellInput {
+  column: Int!
+  value: String!
+}
+
+extend type Query {
+  "Imports, latest first."
+  importJobs(take: Int): [ImportJob!]!
+  importJob(id: ID!): ImportJob
+  importPreview(id: ID!): ImportPreview!
+  importReport(id: ID!, result: ImportResult, skip: Int, take: Int): [ImportReportRow!]!
+  "First passwords that still work (not yet changed, not lapsed)."
+  importCredentials(id: ID!): [ImportCredential!]!
+}
+
+extend type Mutation {
+  "Reads another sheet, or takes the headings from another row (found as on upload when left out). Corrections are lost."
+  chooseImportSheet(id: ID!, sheet: Int!, headerRow: Int): ImportJob!
+  "Which field each column fills (null: left out), and the import's options."
+  mapImportColumns(id: ID!, mapping: [String]!, options: MemberImportOptionsInput!): ImportJob!
+  "Corrects cells of a row, or leaves the row out (or back in)."
+  editImportRow(id: ID!, index: Int!, cells: [ImportCellInput!], excluded: Boolean): ImportJob!
+  "Runs the import in the background (or carries on one that stopped)."
+  startImport(id: ID!, confirmRollover: Boolean): ImportJob!
+  "Forgets the first passwords kept for slips. The passwords still work."
+  forgetImportCredentials(id: ID!): ImportJob!
+  "Deletes the import (not the members it added)."
+  deleteImport(id: ID!): Boolean!
+}
 `;

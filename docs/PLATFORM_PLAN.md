@@ -343,6 +343,35 @@ Progress:
       lists, the recycle bin, fines, the audit log), the matricule stands in. Reviews now
       say whether the reader wrote them (`Review.mine`) instead of being matched by email.
       Emails are skipped for members without an address.
+- [x] Import centre: member lists (2026-12-10). A new admin tab, **Import**, takes an Excel
+      or CSV list (up to 10 MB, 10,000 rows, 60 columns; `POST /api/imports/members`). CSV
+      in UTF-8 or Windows-1252, with commas or semicolons, is recognised. The file is
+      kept with its `ImportJob`, so the admin can pick another sheet or the line that
+      holds the headings (guessed past title lines, shown with the sheet's own line
+      numbers). Each column is matched to a field from its heading. A choice the admin
+      corrects is remembered for the next list (`ImportColumn`). Before anything is saved,
+      every row shows what it will do (add, update, already up to date, problem, left out),
+      with the reason for each problem. Problems include a missing name, no matricule or
+      email to sign in with, a duplicate in the list, an email held by someone else, a
+      staff account, and a member in the recycle bin. Rows are matched on matricule, then
+      email. The admin can correct a row
+      or leave it out; corrections change the import, not the file. **First passwords**
+      [D4] are random, made from characters that read cleanly off paper, or follow a rule
+      built from {MATRICULE} {LASTNAME} {FIRSTNAME} {INITIALS} {BIRTHYEAR} {YEAR}
+      {RANDOM4}. A rule is shown with an example and a warning when it is the same for
+      everyone, guessable by classmates, or only weak. Members added must change their
+      password at first sign-in, and it lapses like any other first password. The run is a
+      background job in the API, in batches of 25, with progress on screen. A run cut short
+      by a restart carries on from where it stopped, and the same list run again changes
+      nothing. The **year rollover** asks for confirmation, shows who it would switch off,
+      and only switches off students missing from the list; nothing is deleted. A member it
+      switched off comes back with the next list that names them. Afterwards: counts, a
+      report of every row (filterable), and the report and first passwords as Excel or CSV
+      (semicolons and a BOM in French). There are also **printable slips**: eight per A4
+      page, with the logo, name, matricule, password, sign-in address and expiry date. The
+      passwords are kept encrypted (AES-256-GCM, key derived from `JWT_SECRET`) only until
+      they have all lapsed, or until the admin forgets them sooner. They never reach the
+      browser's saved cache. PDF member lists, books, e-books in bulk and exports are next.
 
 ## 7. Phase 5: UI rebuild (shadcn, responsive per role)
 
