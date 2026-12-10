@@ -399,6 +399,7 @@ export interface RulesDraft {
   fineRatePerDay: string;
   currency: string;
   reservationHoldHours: string;
+  initialPasswordDays: string;
   loanRules: LoanRuleDraft[];
 }
 
@@ -407,6 +408,7 @@ export const toRulesDraft = (i: Institution): RulesDraft => ({
   fineRatePerDay: String(i.fineRatePerDay),
   currency: i.currency,
   reservationHoldHours: String(i.reservationHoldHours),
+  initialPasswordDays: String(i.initialPasswordDays ?? 30),
   loanRules: CATEGORIES.map((category) => {
     const rule = i.loanRules?.find((r) => r.category === category) ?? LOAN_FALLBACK;
     return {
@@ -427,6 +429,7 @@ const loanValueBad = (field: LoanRuleField, value: string) => {
 export function rulesErrors(d: RulesDraft, t: TFunction) {
   const rate = Number(d.fineRatePerDay);
   const hours = Number(d.reservationHoldHours);
+  const passwordDays = Number(d.initialPasswordDays);
   const badLoan = (field: LoanRuleField) => d.loanRules.some((r) => loanValueBad(field, r[field]));
   return {
     loanDays: badLoan('loanDays') ? t('settings.loanDaysInvalid', 'A loan period is 1 to 365 days.') : null,
@@ -443,6 +446,10 @@ export function rulesErrors(d: RulesDraft, t: TFunction) {
       !Number.isInteger(hours) || hours < 1 || hours > 720
         ? t('settings.holdInvalid', 'Enter a whole number of hours between 1 and 720.')
         : null,
+    initialPasswordDays:
+      d.initialPasswordDays.trim() === '' || !Number.isInteger(passwordDays) || passwordDays < 1 || passwordDays > 365
+        ? t('settings.initialPasswordInvalid', 'Enter a whole number of days between 1 and 365.')
+        : null,
   };
 }
 
@@ -455,6 +462,7 @@ export function rulesInput(d: RulesDraft) {
     ...(d.fineRatePerDay.trim() !== '' && Number.isFinite(rate) && rate >= 0 && { fineRatePerDay: rate }),
     currency: d.currency,
     reservationHoldHours: Number(d.reservationHoldHours),
+    initialPasswordDays: Number(d.initialPasswordDays),
     loanRules: d.loanRules.map((r) => ({
       category: r.category,
       loanDays: Number(r.loanDays),
@@ -637,6 +645,37 @@ export const HoldHoursField: React.FC<{ draft: RulesDraft; onChange: (draft: Rul
       onChange={(e) => onChange({ ...draft, reservationHoldHours: e.target.value })}
       error={rulesErrors(draft, t).reservationHoldHours}
       wrapperClassName="sm:max-w-xs"
+    />
+  );
+};
+
+/** How long a password set by the library works if the member never changes it. */
+export const InitialPasswordField: React.FC<{ draft: RulesDraft; onChange: (draft: RulesDraft) => void }> = ({
+  draft,
+  onChange,
+}) => {
+  const { t } = useTranslation();
+  const error = rulesErrors(draft, t).initialPasswordDays;
+  return (
+    <Input
+      type="number"
+      min="1"
+      max="365"
+      step="1"
+      inputMode="numeric"
+      label={t('settings.initialPasswordLabel', 'An unchanged first password works for (days)')}
+      value={draft.initialPasswordDays}
+      onChange={(e) => onChange({ ...draft, initialPasswordDays: e.target.value })}
+      error={error}
+      hint={
+        error
+          ? undefined
+          : t(
+              'settings.initialPasswordHint',
+              'Members change it at their first sign-in. If they never do, it stops working after this many days.'
+            )
+      }
+      wrapperClassName="sm:max-w-md"
     />
   );
 };

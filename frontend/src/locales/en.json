@@ -30,7 +30,9 @@
     "signInBtn":        "Sign in",
     "show":             "Show",
     "hide":             "Hide",
-    "invalidResponse":  "Invalid response from server"
+    "invalidResponse":  "Invalid response from server",
+    "emailOrMatricule": "Email or matricule",
+    "identifierPlaceholder": "name@school.edu or 21A1234"
   },
   "setup": {
     "welcome":      "Welcome to Libroware",
@@ -476,7 +478,7 @@
     "institutionTitle": "Institution",
     "institutionDescription": "The name, contact details and colours people see.",
     "rulesTitle":   "Library rules",
-    "rulesDescription": "Loans, late fines and reservations.",
+    "rulesDescription": "Loans, late fines, reservations and first passwords.",
     "loansTitle":   "Loans",
     "loansDescription": "Books at once counts requests still waiting for approval. A renewal gives another loan period: members renew from their loans while nobody is waiting for the book, and the desk can extend any loan. Set books at once to 0 to close borrowing to a group.",
     "loanWho":      "Members",
@@ -503,7 +505,12 @@
     "saved":        "Settings saved",
     "logoDescription": "Shown beside Libroware in the header and on the sign-in page. Saved as soon as you choose it.",
     "logoSaved":    "Logo updated",
-    "logoRemoved":  "Logo removed"
+    "logoRemoved":  "Logo removed",
+    "accountsTitle": "Accounts",
+    "accountsDescription": "Passwords the library sets, when it adds members or gives someone a new password.",
+    "initialPasswordLabel": "An unchanged first password works for (days)",
+    "initialPasswordHint": "Members change it at their first sign-in. If they never do, it stops working after this many days and the library gives them a new one.",
+    "initialPasswordInvalid": "Enter a whole number of days between 1 and 365."
   },
   "members": {
     "title": "Members",
@@ -588,7 +595,30 @@
     "activeLoans": "On loan",
     "overdueLoans": "Overdue",
     "owed": "Owed",
-    "since": "Member since {{date}}"
+    "since": "Member since {{date}}",
+    "emailOrMatriculeRequired": "Enter an email or a matricule: they sign in with one of them.",
+    "emailOptionalHint": "Optional when there is a matricule: they can sign in with either.",
+    "passwordExpiryHint_one": "If it is never changed, it stops working after {{count}} day.",
+    "passwordExpiryHint_other": "If it is never changed, it stops working after {{count}} days.",
+    "signsInWith": "Signs in with",
+    "status": "Status",
+    "statusFilter": {
+      "ACTIVE": "Active",
+      "INACTIVE": "Inactive",
+      "ALL": "Everyone"
+    },
+    "inactive": "Inactive",
+    "activeAccount": "Active: can sign in and borrow",
+    "inactiveSince": "Inactive since {{date}}",
+    "inactiveHint": "Cannot sign in or borrow. Their record and history are kept.",
+    "passwordExpires": "First password works until {{date}}",
+    "passwordExpired": "First password expired on {{date}}: give them a new one.",
+    "deactivate": "Deactivate account",
+    "reactivate": "Reactivate account",
+    "deactivateHint": "They are signed out and cannot sign in or borrow until the account is reactivated. Nothing is deleted.",
+    "deactivated": "{{name}}'s account is deactivated",
+    "reactivated": "{{name}}'s account is active again",
+    "cannotDeactivateSelf": "You cannot deactivate your own account."
   },
   "wizard": {
     "title":        "Set up your library",

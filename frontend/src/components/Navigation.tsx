@@ -274,7 +274,7 @@ const Navigation: React.FC = () => {
                       {user?.firstName} {user?.lastName}
                     </p>
                     <p className="truncate text-xs text-gray-500 dark:text-gray-400">
-                      {user?.email}
+                      {user?.email ?? user?.matricule}
                     </p>
                   </div>
                 </div>
@@ -389,7 +389,7 @@ const Navigation: React.FC = () => {
             <p className="truncate text-sm font-semibold">
               {user?.firstName} {user?.lastName}
             </p>
-            <p className="truncate text-xs text-emerald-100">{user?.email}</p>
+            <p className="truncate text-xs text-emerald-100">{user?.email ?? user?.matricule}</p>
           </div>
           <button
             type="button"

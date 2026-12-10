@@ -33,6 +33,7 @@ interface LibraryRulesInput {
   fineRatePerDay?: number | null;
   currency?: string | null;
   reservationHoldHours?: number | null;
+  initialPasswordDays?: number | null;
   loanRules?: LoanRuleInput[] | null;
 }
 
@@ -65,6 +66,7 @@ interface CompleteSetupInput {
 }
 
 const MAX_HOLD_HOURS = 24 * 30;
+const MAX_PASSWORD_DAYS = 365;
 const LANGUAGES = ["fr", "en"];
 const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
 
@@ -110,6 +112,14 @@ function libraryRules(input: LibraryRulesInput): Prisma.InstitutionUpdateInput {
       throw userError(`The pickup window must be between 1 and ${MAX_HOLD_HOURS} hours`);
     }
     data.reservationHoldHours = hours;
+  }
+
+  if (input.initialPasswordDays != null) {
+    const days = input.initialPasswordDays;
+    if (!Number.isInteger(days) || days < 1 || days > MAX_PASSWORD_DAYS) {
+      throw userError(`A first password lasts between 1 and ${MAX_PASSWORD_DAYS} days`);
+    }
+    data.initialPasswordDays = days;
   }
 
   return data;

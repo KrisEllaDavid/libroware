@@ -1,9 +1,13 @@
 import React from 'react';
+import { useMutation } from '@apollo/client';
 import { useTranslation } from 'react-i18next';
+import { SET_USER_INACTIVE } from '../../graphql/mutations';
+import { useAuth } from '../../context/AuthContext';
 import { useInstitution } from '../../context/InstitutionContext';
+import { useToast } from '../../context/ToastContext';
 import type { User } from '../../types';
 import Modal from '../Modal';
-import { Avatar, SectionLabel, Tag } from '../ui';
+import { Avatar, Button, SectionLabel, Tag } from '../ui';
 import {
   CATEGORY_FIELDS,
   categoryLabel,
@@ -16,21 +20,51 @@ import {
 
 export const roleTone = (role: string) => (role === 'ADMIN' ? 'accent' : role === 'LIBRARIAN' ? 'info' : 'neutral');
 
-/** A person's record, read-only, with their borrowing standing. */
+/** A person's record, read-only, with their borrowing standing and account state. */
 const MemberDetails: React.FC<{
   member: User | null;
   canEdit: boolean;
   onEdit: () => void;
   onClose: () => void;
-}> = ({ member, canEdit, onEdit, onClose }) => {
+  /** After the account is switched off or back on. */
+  onChanged?: (patch: Pick<User, 'id' | 'inactiveAt'>) => void;
+}> = ({ member, canEdit, onEdit, onClose, onChanged }) => {
   const { t, i18n } = useTranslation();
   const { finesEnabled, formatMoney } = useInstitution();
+  const { user: viewer } = useAuth();
+  const { addToast } = useToast();
+  const [setInactive, { loading: switching }] = useMutation<{ setUserInactive: Pick<User, 'id' | 'inactiveAt'> }>(
+    SET_USER_INACTIVE,
+    { errorPolicy: 'none' }
+  );
   if (!member) return null;
 
   const category = member.category ?? 'STUDENT';
   const roleLabel =
     member.role === 'ADMIN' ? t('users.roleAdmin', 'Admin') : member.role === 'LIBRARIAN' ? t('users.roleLibrarian', 'Librarian') : null;
   const summary = recordSummary(member);
+  const name = `${member.firstName} ${member.lastName}`;
+  const inactive = !!member.inactiveAt;
+  const longDate = (iso: string) => new Date(iso).toLocaleDateString(i18n.language, { dateStyle: 'long' });
+  const expiry = member.requiresPasswordChange && member.passwordExpiresAt ? member.passwordExpiresAt : null;
+  const expired = !!expiry && new Date(expiry).getTime() < Date.now();
+  // Nobody switches off their own account: they would lock themselves out.
+  const canSwitch = canEdit && member.id !== viewer?.id;
+
+  const toggleActive = async () => {
+    try {
+      const { data } = await setInactive({ variables: { id: member.id, inactive: !inactive } });
+      if (data) onChanged?.(data.setUserInactive);
+      addToast(
+        inactive
+          ? t('members.reactivated', { name, defaultValue: 'Account active again' })
+          : t('members.deactivated', { name, defaultValue: 'Account deactivated' }),
+        'success'
+      );
+    } catch (e) {
+      addToast((e as Error).message, 'error');
+    }
+  };
 
   return (
     <Modal
@@ -68,7 +102,12 @@ const MemberDetails: React.FC<{
                   {roleLabel}
                 </Tag>
               )}
-              {member.requiresPasswordChange && (
+              {inactive && (
+                <Tag tone="danger" size="sm">
+                  {t('members.inactive', 'Inactive')}
+                </Tag>
+              )}
+              {member.requiresPasswordChange && !inactive && (
                 <Tag tone="warning" size="sm">
                   {t('users.newAccount', 'New account')}
                 </Tag>
@@ -106,9 +145,11 @@ const MemberDetails: React.FC<{
           <SectionLabel>{t('members.sectionContact', 'Contact')}</SectionLabel>
           <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
             <Item label={t('users.email', 'Email')}>
-              <a href={`mailto:${member.email}`} className="text-emerald-700 hover:underline dark:text-emerald-300">
-                {member.email}
-              </a>
+              {member.email ? (
+                <a href={`mailto:${member.email}`} className="text-emerald-700 hover:underline dark:text-emerald-300">
+                  {member.email}
+                </a>
+              ) : null}
             </Item>
             <Item label={t('members.phone', 'Phone')}>
               {member.phone ? (
@@ -133,6 +174,49 @@ const MemberDetails: React.FC<{
               defaultValue: 'Member since {{date}}',
             })}
           </p>
+        </section>
+
+        <section className="space-y-3">
+          <SectionLabel>{t('members.sectionAccount', 'Account')}</SectionLabel>
+          <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+            <Item label={t('members.status', 'Status')}>
+              {inactive ? (
+                <span className="font-medium text-red-700 dark:text-red-300">
+                  {t('members.inactiveSince', { date: longDate(member.inactiveAt!), defaultValue: 'Inactive since {{date}}' })}
+                </span>
+              ) : (
+                t('members.activeAccount', 'Active: can sign in and borrow')
+              )}
+            </Item>
+            {expiry && (
+              <Item label={t('users.password', 'Password')}>
+                <span className={expired ? 'font-medium text-amber-700 dark:text-amber-300' : undefined}>
+                  {expired
+                    ? t('members.passwordExpired', { date: longDate(expiry), defaultValue: 'First password expired on {{date}}' })
+                    : t('members.passwordExpires', { date: longDate(expiry), defaultValue: 'First password works until {{date}}' })}
+                </span>
+              </Item>
+            )}
+          </dl>
+          {canSwitch && (
+            <div className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3.5 dark:border-gray-700 dark:bg-gray-800/60 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs leading-relaxed text-gray-600 dark:text-gray-400">
+                {inactive
+                  ? t('members.inactiveHint', 'Cannot sign in or borrow. Their record and history are kept.')
+                  : t('members.deactivateHint', 'They are signed out and cannot sign in or borrow until the account is reactivated.')}
+              </p>
+              <Button
+                size="sm"
+                variant={inactive ? 'primary' : 'secondary'}
+                icon={inactive ? 'restore' : 'lock'}
+                loading={switching}
+                onClick={toggleActive}
+                className="shrink-0 self-start sm:self-auto"
+              >
+                {inactive ? t('members.reactivate', 'Reactivate account') : t('members.deactivate', 'Deactivate account')}
+              </Button>
+            </div>
+          )}
         </section>
       </div>
     </Modal>

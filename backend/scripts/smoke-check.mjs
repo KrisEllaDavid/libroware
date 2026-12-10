@@ -15,7 +15,7 @@
  * Covers are fetched from a small image server this script starts on
  * 127.0.0.1, standing in for OpenLibrary.
  *
- * Each run spends 21 of the 100 wrong passwords one address may send per
+ * Each run spends 23 of the 100 wrong passwords one address may send per
  * 15 minutes; after four quick runs, restart the API to reset the count.
  */
 
@@ -250,7 +250,7 @@ async function main() {
     `mutation Login($i: LoginInput!) { login(input: $i) { token } }`,
     { i: { email: ADMIN_EMAIL, password: "definitely-not-it" } },
   );
-  check("wrong password gives a generic message", message(wrong) === "Invalid email or password", message(wrong));
+  check("wrong password gives a generic message", message(wrong) === "Invalid email, matricule or password", message(wrong));
 
   // Guesses at one account, sent without the operation name the old limiter looked for.
   const ghost = { email: `nobody-${stamp}@check.local`, password: "a-guess" };
@@ -1013,6 +1013,134 @@ async function main() {
     JSON.stringify({ alive, gone, streamClosed, reopened: reopened.status }),
   );
 
+  // ── Accounts without an email, and accounts switched off ─────────────────
+  // Members imported from a list often have only a matricule, and sign in with it.
+  const signIn = (identifier, password) =>
+    gql(`mutation L($i: LoginInput!) { login(input: $i) { token user { id email } } }`, { i: { identifier, password } });
+  const bareMatricule = `SMKB-${stamp}`;
+  const bare = await gql(
+    `mutation C($i: UserCreateInput!) { createUser(input: $i) { id email matricule } }`,
+    { i: { password: memberPw, firstName: "Smoke", lastName: "Bare", matricule: bareMatricule, requiresPasswordChange: false } },
+    admin.token,
+  );
+  const bareId = bare.data?.createUser.id;
+  if (!bareId) throw new Error(`creating a member without an email failed: ${message(bare)}`);
+  created.users.push(bareId);
+  check("a member can be created with a matricule and no email", bare.data.createUser.email === null, JSON.stringify(bare));
+  const byMatriculeLogin = await signIn(` ${bareMatricule.toLowerCase().replace("-", " -")} `, memberPw);
+  check(
+    "they sign in with their matricule, whatever its case and spacing",
+    byMatriculeLogin.data?.login.user.id === bareId,
+    JSON.stringify(byMatriculeLogin),
+  );
+  const byEmailCase = await signIn(m1.email.toUpperCase(), memberPw);
+  check("...and others with their email, whatever its case", byEmailCase.data?.login.user.id === m1.id, JSON.stringify(byEmailCase));
+  const nothing = await createUser({ category: "VISITOR", password: memberPw, firstName: "No", lastName: "Login" });
+  if (nothing.data) created.users.push(nothing.data.createUser.id);
+  check("an account needs an email or a matricule", code(nothing) === "BAD_USER_INPUT", JSON.stringify(nothing));
+  // m2 is a visitor by now: no matricule, so the email is all they sign in with.
+  const dropEmail = await updateUser(m2.id, { email: null });
+  const strand = await updateUser(bareId, { category: "VISITOR" });
+  check(
+    "...and keeps one: a change that would leave neither is refused",
+    code(dropEmail) === "BAD_USER_INPUT" && code(strand) === "BAD_USER_INPUT",
+    JSON.stringify({ dropEmail, strand }),
+  );
+
+  const setInactive = (id, inactive, token = admin.token) =>
+    gql(
+      `mutation S($id: ID!, $x: Boolean!) { setUserInactive(id: $id, inactive: $x) { id inactiveAt } }`,
+      { id, x: inactive },
+      token,
+    );
+  const byMember = await setInactive(m2.id, true, s1.token);
+  const libOnStaff = await setInactive(admin.user.id, true, lib.token);
+  check(
+    "members cannot switch accounts off, nor librarians staff ones",
+    code(byMember) === "FORBIDDEN" && code(libOnStaff) === "FORBIDDEN",
+    JSON.stringify({ byMember, libOnStaff }),
+  );
+  const selfOff = await setInactive(admin.user.id, true);
+  check("nobody switches off their own account", code(selfOff) === "BAD_USER_INPUT", JSON.stringify(selfOff));
+
+  const bareSession = byMatriculeLogin.data.login.token;
+  const bareStream = await listen(bareSession);
+  await bareStream.next((e) => e.event === "ready");
+  const off = await setInactive(bareId, true, lib.token);
+  const afterOff = await gql(`{ continueReading { position } }`, {}, bareSession);
+  const offClosed = await bareStream.closes();
+  bareStream.close();
+  check(
+    "switching an account off ends its sessions at once, open screens included",
+    !!off.data?.setUserInactive.inactiveAt && code(afterOff) === "UNAUTHENTICATED" && offClosed,
+    JSON.stringify({ off, afterOff, offClosed }),
+  );
+  const offLogin = await signIn(bareMatricule, memberPw);
+  check("...it cannot sign in, and is told why once the password is right", !offLogin.data && /inactive/.test(message(offLogin)), message(offLogin));
+  const offLoan = await gql(
+    `mutation L($i: BorrowCreateInput!) { createBorrow(input: $i) { id } }`,
+    { i: { userId: bareId, bookId, dueDate: new Date(Date.now() + 7 * 86_400_000).toISOString() } },
+    admin.token,
+  );
+  check("...and the desk cannot lend to it", !offLoan.data && /inactive/.test(message(offLoan)), JSON.stringify(offLoan));
+  const listed = (status) =>
+    gql(
+      `query U($s: String, $st: MemberStatus) { users(search: $s, status: $st, take: 5) { id inactiveAt } usersCount(search: $s, status: $st) }`,
+      { s: bareMatricule, st: status },
+      lib.token,
+    );
+  const [activeOnes, inactiveOnes, everyone] = await Promise.all([listed("ACTIVE"), listed("INACTIVE"), listed(null)]);
+  check(
+    "staff list active and inactive accounts apart",
+    activeOnes.data?.usersCount === 0 &&
+      inactiveOnes.data?.usersCount === 1 &&
+      inactiveOnes.data.users[0].id === bareId &&
+      everyone.data?.usersCount === 1,
+    JSON.stringify({ activeOnes, inactiveOnes, everyone }),
+  );
+  const on = await setInactive(bareId, false, lib.token);
+  const onLogin = await signIn(bareMatricule, memberPw);
+  check(
+    "switched back on, the account signs in again",
+    on.data?.setUserInactive.inactiveAt === null && !!onLogin.data?.login.token,
+    JSON.stringify({ on, onLogin: message(onLogin) }),
+  );
+
+  // A password the library sets must be changed, and stops working if it never is.
+  const passwordDays = (await gql(`{ institution { initialPasswordDays } }`)).data?.institution.initialPasswordDays;
+  const firstPw = "First-Pass-1";
+  const issue = () =>
+    gql(
+      `mutation U($id: ID!, $i: UserUpdateInput!) { updateUser(id: $id, input: $i) { requiresPasswordChange passwordExpiresAt } }`,
+      { id: bareId, i: { password: firstPw } },
+      lib.token,
+    );
+  const issued = await issue();
+  const lastsDays = (Date.parse(issued.data?.updateUser.passwordExpiresAt ?? "") - Date.now()) / 86_400_000;
+  check(
+    "a password set by staff must be changed, and lapses after the days the library chose",
+    issued.data?.updateUser.requiresPasswordChange === true && Math.abs(lastsDays - passwordDays) < 0.01,
+    JSON.stringify({ issued, passwordDays }),
+  );
+  await prisma.user.update({ where: { id: bareId }, data: { passwordExpiresAt: new Date(Date.now() - 60_000) } });
+  const lapsed = await signIn(bareMatricule, firstPw);
+  check("...past that date it no longer signs in, and says why", !lapsed.data && /expired/.test(message(lapsed)), message(lapsed));
+  await issue();
+  const fresh = await signIn(bareMatricule, firstPw);
+  const changed = fresh.data
+    ? await gql(
+        `mutation U($id: ID!) { updateUser(id: $id, input: { password: "Own-Pass-123" }) { requiresPasswordChange } }`,
+        { id: bareId },
+        fresh.data.login.token,
+      )
+    : null;
+  const bareRow = await prisma.user.findUnique({ where: { id: bareId }, select: { passwordExpiresAt: true } });
+  check(
+    "...a new one from the library works, and the member's own password has no deadline",
+    !!fresh.data && changed?.data?.updateUser.requiresPasswordChange === false && bareRow.passwordExpiresAt === null,
+    JSON.stringify({ fresh: message(fresh), changed, bareRow }),
+  );
+
   // ── Password change needs the current password ───────────────────────────
   const noCurrent = await gql(
     `mutation U($id: ID!) { updateUser(id: $id, input: { password: "New-Pass-123" }) { id } }`,
@@ -1029,7 +1157,7 @@ async function main() {
   check("...and works with it", !!withCurrent.data, message(withCurrent));
 
   // ── Library rules: public to read, admin-only to change ──────────────────
-  const rulesQuery = `{ institution { configured name finesEnabled fineRatePerDay currency
+  const rulesQuery = `{ institution { configured name finesEnabled fineRatePerDay currency initialPasswordDays
     loanRules { category loanDays maxLoans maxRenewals } } }`;
   const publicRules = await gql(rulesQuery);
   check("the institution's settings are readable signed out", typeof publicRules.data?.institution?.finesEnabled === "boolean", JSON.stringify(publicRules));
@@ -1037,12 +1165,17 @@ async function main() {
   const setRules = (input, token = admin.token) =>
     gql(
       `mutation U($i: LibraryRulesInput!) { updateLibraryRules(input: $i) {
-         finesEnabled fineRatePerDay loanRules { category loanDays maxLoans maxRenewals } } }`,
+         finesEnabled fineRatePerDay initialPasswordDays loanRules { category loanDays maxLoans maxRenewals } } }`,
       { i: input },
       token,
     );
   created.restoreRules = () =>
-    setRules({ finesEnabled: original.finesEnabled, fineRatePerDay: original.fineRatePerDay, loanRules: original.loanRules });
+    setRules({
+      finesEnabled: original.finesEnabled,
+      fineRatePerDay: original.fineRatePerDay,
+      initialPasswordDays: original.initialPasswordDays,
+      loanRules: original.loanRules,
+    });
   check(
     "every member category has loan rules",
     ["STUDENT", "TEACHER", "STAFF", "VISITOR"].every((c) => original.loanRules?.some((r) => r.category === c)),
@@ -1066,6 +1199,13 @@ async function main() {
   check("a negative daily fine is refused", code(badRate) === "BAD_USER_INPUT", JSON.stringify(badRate));
   const badLoan = await setRules({ loanRules: [{ category: "STUDENT", loanDays: 0, maxLoans: 3, maxRenewals: 1 }] });
   check("a loan period of zero days is refused", code(badLoan) === "BAD_USER_INPUT", JSON.stringify(badLoan));
+  const [noDays, tooManyDays] = await Promise.all([setRules({ initialPasswordDays: 0 }), setRules({ initialPasswordDays: 366 })]);
+  const fortyFive = await setRules({ initialPasswordDays: 45 });
+  check(
+    "first passwords last 1 to 365 days, as the admin sets",
+    code(noDays) === "BAD_USER_INPUT" && code(tooManyDays) === "BAD_USER_INPUT" && fortyFive.data?.updateLibraryRules.initialPasswordDays === 45,
+    JSON.stringify({ noDays, tooManyDays, fortyFive }),
+  );
 
   // ── Logo: admin-only, stored as a trimmed PNG ────────────────────────────
   // A disc off-centre on a wide canvas, with a script that must never reach a browser.
@@ -1182,12 +1322,18 @@ async function main() {
     { i: { bookId, rating: 4, comment: "smoke" } },
     s1.token,
   );
-  const q = `query R($b: ID!) { bookReviews(bookId: $b) { userEmail } }`;
+  const q = `query R($b: ID!) { bookReviews(bookId: $b) { userEmail mine } }`;
   const seenByOther = await gql(q, { b: bookId }, s2.token);
   const seenByAuthor = await gql(q, { b: bookId }, s1.token);
   check(
     "review emails are hidden from other members",
     seenByOther.data?.bookReviews[0]?.userEmail === "" && seenByAuthor.data?.bookReviews[0]?.userEmail === m1.email,
+    JSON.stringify({ seenByOther, seenByAuthor }),
+  );
+  // Members without an email still find their own review.
+  check(
+    "a review says whether the reader wrote it",
+    seenByAuthor.data?.bookReviews[0]?.mine === true && seenByOther.data?.bookReviews[0]?.mine === false,
     JSON.stringify({ seenByOther, seenByAuthor }),
   );
 

@@ -14,6 +14,7 @@ import { CURRENT_USER } from "../graphql/queries";
 /** What the session keeps of the account, and refreshes from the server. */
 const SESSION_FIELDS = [
   "email",
+  "matricule",
   "firstName",
   "lastName",
   "role",

@@ -39,7 +39,8 @@ const LoginPage: React.FC = () => {
     e.preventDefault();
     setError(null);
     try {
-      await loginMutation({ variables: { input: { email, password } } });
+      // Email or matricule: the server tells them apart.
+      await loginMutation({ variables: { input: { identifier: email.trim(), password } } });
     } catch (err: any) {
       setError(err.message || 'Failed to login');
     }
@@ -118,15 +119,14 @@ const LoginPage: React.FC = () => {
 
               <Input
                 id="email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                inputMode="email"
+                name="username"
+                type="text"
+                autoComplete="username"
                 autoCapitalize="none"
                 spellCheck={false}
-                label={t('auth.email')}
-                icon="mail"
-                placeholder="name@university.edu"
+                label={t('auth.emailOrMatricule')}
+                icon="user"
+                placeholder={t('auth.identifierPlaceholder')}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required

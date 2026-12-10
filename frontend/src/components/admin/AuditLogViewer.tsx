@@ -192,7 +192,7 @@ const AuditLogViewer: React.FC = () => {
 
                     <TD hideBelow="md" className="max-w-[12rem]">
                       {log.user ? (
-                        <span className="block truncate" title={log.user.email}>
+                        <span className="block truncate" title={log.user.email ?? log.user.matricule ?? undefined}>
                           {log.user.firstName} {log.user.lastName}
                         </span>
                       ) : log.userId ? (

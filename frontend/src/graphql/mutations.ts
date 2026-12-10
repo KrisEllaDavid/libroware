@@ -12,6 +12,8 @@ export const CREATE_USER = gql`
       role
       profilePicture
       requiresPasswordChange
+      passwordExpiresAt
+      inactiveAt
       createdAt
       ...MemberRecordFields
     }
@@ -29,6 +31,8 @@ export const UPDATE_USER = gql`
       role
       profilePicture
       requiresPasswordChange
+      passwordExpiresAt
+      inactiveAt
       ...MemberRecordFields
     }
   }
@@ -39,6 +43,16 @@ export const DELETE_USER = gql`
   mutation DeleteUser($id: ID!) {
     deleteUser(id: $id) {
       id
+    }
+  }
+`;
+
+/** Switches an account off (no sign-in, no loans) or back on. Nothing is deleted. */
+export const SET_USER_INACTIVE = gql`
+  mutation SetUserInactive($id: ID!, $inactive: Boolean!) {
+    setUserInactive(id: $id, inactive: $inactive) {
+      id
+      inactiveAt
     }
   }
 `;
@@ -370,7 +384,7 @@ export const CREATE_REVIEW = gql`
   mutation CreateReview($input: ReviewCreateInput!) {
     createReview(input: $input) {
       id
-      userEmail
+      mine
       userName
       rating
       comment
@@ -384,7 +398,7 @@ export const UPDATE_REVIEW = gql`
   mutation UpdateReview($id: ID!, $input: ReviewUpdateInput!) {
     updateReview(id: $id, input: $input) {
       id
-      userEmail
+      mine
       userName
       rating
       comment
@@ -448,6 +462,7 @@ export const LOGIN = gql`
       user {
         id
         email
+        matricule
         firstName
         lastName
         role

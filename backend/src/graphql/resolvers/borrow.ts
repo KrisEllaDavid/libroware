@@ -207,6 +207,7 @@ export const borrowResolvers = {
         await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${input.userId} FOR UPDATE`;
         const user = await tx.user.findUnique({ where: { id: input.userId } });
         if (!user || user.deletedAt) throw userError("User not found");
+        if (user.inactiveAt) throw userError("This member's account is inactive. Reactivate it to lend them books.");
 
         // The rules of their category: how many books at once, and for how long.
         const rule = await getLoanRule(tx, user.category);
@@ -342,6 +343,8 @@ export const borrowResolvers = {
         const borrow = await lockBorrow(tx, id);
         if (!borrow) throw userError("Borrow request not found");
         if (borrow.status !== "PENDING_APPROVAL") throw userError("Borrow is not pending approval");
+        const borrower = await tx.user.findUnique({ where: { id: borrow.userId }, select: { inactiveAt: true } });
+        if (borrower?.inactiveAt) throw userError("This member's account is inactive. Reactivate it, or decline the request.");
 
         const updated = await tx.borrow.update({
           where: { id },

@@ -12,10 +12,16 @@ import type { Role } from "@prisma/client";
 import { tokenFromRequest, verifySessionToken, type Viewer } from "../auth.js";
 import type { Db } from "../db.js";
 
-/** The account behind a user id, if it may still be used: its current role. */
+/**
+ * The account behind a user id, if it may still be used: its current role.
+ * A deleted or inactive account is signed out everywhere.
+ */
 export async function accountRole(db: Db, userId: string): Promise<Role | null> {
-  const user = await db.user.findUnique({ where: { id: userId }, select: { role: true, deletedAt: true } });
-  return user && !user.deletedAt ? user.role : null;
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: { role: true, deletedAt: true, inactiveAt: true },
+  });
+  return user && !user.deletedAt && !user.inactiveAt ? user.role : null;
 }
 
 /** The request's signed-in user with their current role, or null. */

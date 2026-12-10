@@ -68,7 +68,8 @@ interface BorrowInput {
 
 interface Review {
   id: string;
-  userEmail: string;
+  /** Written by the signed-in member. */
+  mine: boolean;
   userName: string;
   rating: number;
   comment: string | null;
@@ -376,7 +377,7 @@ const UserBookView: React.FC<UserBookViewProps> = ({ embedded = false }) => {
   });
 
   const reviews = reviewsData?.bookReviews || [];
-  const myReview = reviews.find((r) => r.userEmail === user?.email);
+  const myReview = reviews.find((r) => r.mine);
   const avgRating = reviews.length
     ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
     : 0;

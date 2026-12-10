@@ -24,7 +24,7 @@ const cookieOptions: CookieOptions = {
 
 export interface SessionUser {
   id: string;
-  email: string;
+  email: string | null;
   role: Role;
   requiresPasswordChange: boolean | null;
 }

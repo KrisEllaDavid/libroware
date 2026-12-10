@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { CREATE_USER, UPDATE_USER, UPLOAD_PROFILE_PICTURE } from '../../graphql/mutations';
 import { GET_ACADEMIC_STRUCTURE, GET_MEMBER_FIELD_VALUES } from '../../graphql/queries';
 import { useAuth } from '../../context/AuthContext';
+import { useInstitution } from '../../context/InstitutionContext';
 import { useToast } from '../../context/ToastContext';
 import type { AcademicStructure, Gender, MemberCategory, Role, User } from '../../types';
 import { treeOrder } from '../academic/structure';
@@ -75,13 +76,25 @@ const MIN_PASSWORD = 8;
 /** "Not in the list": the free-text field is used instead of a link. */
 const OTHER = '__other';
 
+/** Whether this category records a matricule, which the person can sign in with. */
+const hasMatriculeField = (category: MemberCategory) => CATEGORY_FIELDS[category].includes('matricule');
+
 function draftErrors(d: MemberDraft, creating: boolean, legacyStudent: boolean, t: TFunction) {
   const required = t('wizard.required', 'Required.');
   const digits = d.phone.replace(/\D/g, '').length;
+  const email = d.email.trim();
+  // They sign in with one or the other, so at least one is needed.
+  const matricule = hasMatriculeField(d.category) && !!d.matricule.trim();
   return {
     firstName: d.firstName.trim() ? null : required,
     lastName: d.lastName.trim() ? null : required,
-    email: EMAIL.test(d.email.trim()) ? null : t('wizard.emailInvalid', 'Enter a valid email address.'),
+    email: email
+      ? EMAIL.test(email)
+        ? null
+        : t('wizard.emailInvalid', 'Enter a valid email address.')
+      : matricule
+        ? null
+        : t('members.emailOrMatriculeRequired', 'Enter an email or a matricule: they sign in with one of them.'),
     phone:
       !d.phone.trim() || (/^\+?[\d\s().-]+$/.test(d.phone.trim()) && digits >= 6 && digits <= 16)
         ? null
@@ -109,7 +122,7 @@ function toInput(
     category: d.category,
     firstName: d.firstName.trim(),
     lastName: d.lastName.trim(),
-    email: d.email.trim(),
+    email: blank(d.email),
     gender: d.gender || null,
     nationality: d.nationality || null,
     phone: blank(d.phone),
@@ -190,6 +203,7 @@ const MemberForm: React.FC<{
   const { t, i18n } = useTranslation();
   const { addToast } = useToast();
   const { user: viewer } = useAuth();
+  const initialPasswordDays = useInstitution().institution?.initialPasswordDays ?? 30;
   const creating = !member;
   const isSelf = !!member && member.id === viewer?.id;
   const isAdmin = viewer?.role === 'ADMIN';
@@ -517,9 +531,14 @@ const MemberForm: React.FC<{
               value={draft.email}
               onChange={(e) => set('email', e.target.value)}
               error={shown('email')}
+              hint={
+                hasMatriculeField(draft.category)
+                  ? t('members.emailOptionalHint', 'Optional when there is a matricule: they can sign in with either.')
+                  : undefined
+              }
               autoComplete="off"
               maxLength={200}
-              required
+              required={!hasMatriculeField(draft.category)}
             />
             <Input
               type="tel"
@@ -556,6 +575,14 @@ const MemberForm: React.FC<{
               value={draft.password}
               onChange={(e) => set('password', e.target.value)}
               error={showErrors || draft.password ? errors.password : null}
+              hint={
+                !isSelf && draft.requiresPasswordChange && (creating || draft.password)
+                  ? t('members.passwordExpiryHint', {
+                      count: initialPasswordDays,
+                      defaultValue: `If it is never changed, it stops working after ${initialPasswordDays} days.`,
+                    })
+                  : undefined
+              }
               required={creating}
             />
           </div>

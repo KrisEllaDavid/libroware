@@ -5,7 +5,7 @@ export const GET_AUDIT_LOGS = gql`
   query GetAuditLogs($skip: Int, $take: Int, $model: String, $action: String, $userId: ID) {
     auditLogs(skip: $skip, take: $take, model: $model, action: $action, userId: $userId) {
       id model action recordId userId createdAt
-      user { id firstName lastName email }
+      user { id firstName lastName email matricule }
     }
     auditLogCount(model: $model, action: $action, userId: $userId)
   }
@@ -15,7 +15,7 @@ export const GET_AUDIT_LOGS = gql`
 export const GET_DELETED_USERS = gql`
   query GetDeletedUsers($skip: Int, $take: Int) {
     deletedUsers(skip: $skip, take: $take) {
-      id email firstName lastName role deletedAt createdAt
+      id email matricule firstName lastName role deletedAt createdAt
     }
   }
 `;
@@ -75,7 +75,7 @@ export const GET_ALL_FINES = gql`
   query GetAllFines($skip: Int, $take: Int, $waived: Boolean) {
     allFines(skip: $skip, take: $take, waived: $waived) {
       id borrowId userId amount dailyRate daysOverdue waived waivedAt paidAt createdAt
-      borrow { id dueDate returnedAt user { id firstName lastName email } book { id title } }
+      borrow { id dueDate returnedAt user { id firstName lastName email matricule } book { id title } }
     }
   }
 `;
@@ -85,7 +85,7 @@ export const INSTITUTION_FIELDS = gql`
   fragment InstitutionFields on Institution {
     configured name shortName type address email phone website logoUrl
     primaryColor accentColor defaultLanguage
-    finesEnabled fineRatePerDay currency reservationHoldHours
+    finesEnabled fineRatePerDay currency reservationHoldHours initialPasswordDays
     loanRules { category loanDays maxLoans maxRenewals }
   }
 `;
@@ -167,9 +167,11 @@ export const GET_STORAGE_STATUS = gql`
 `;
 
 export const GET_USERS = gql`
-  query GetUsers($skip: Int, $take: Int, $search: String, $category: MemberCategory) {
-    usersCount(search: $search, category: $category)
-    users(skip: $skip, take: $take, search: $search, category: $category) {
+  query GetUsers($skip: Int, $take: Int, $search: String, $category: MemberCategory, $status: MemberStatus) {
+    usersCount(search: $search, category: $category, status: $status)
+    # Whether to offer the status filter at all.
+    inactiveCount: usersCount(status: INACTIVE)
+    users(skip: $skip, take: $take, search: $search, category: $category, status: $status) {
       id
       email
       firstName
@@ -177,6 +179,8 @@ export const GET_USERS = gql`
       role
       profilePicture
       requiresPasswordChange
+      passwordExpiresAt
+      inactiveAt
       createdAt
       activeBorrowCount
       overdueBorrowCount
@@ -231,6 +235,7 @@ export const CURRENT_USER = gql`
     user(id: $id) {
       id
       email
+      matricule
       firstName
       lastName
       role
@@ -250,6 +255,8 @@ export const GET_USER = gql`
       role
       profilePicture
       requiresPasswordChange
+      passwordExpiresAt
+      inactiveAt
       createdAt
       updatedAt
       ...MemberRecordFields
@@ -519,7 +526,7 @@ export const BOOK_REVIEWS = gql`
   query BookReviews($bookId: ID!, $skip: Int, $take: Int) {
     bookReviews(bookId: $bookId, skip: $skip, take: $take) {
       id
-      userEmail
+      mine
       userName
       rating
       comment

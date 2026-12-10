@@ -26,6 +26,7 @@ import { Button, Card, CardBody, CardFooter, CardHeader, PageHeader, SectionLabe
 import {
   FineRulesFields,
   HoldHoursField,
+  InitialPasswordField,
   LoanRulesFields,
   LogoField,
   type ProfileDraft,
@@ -173,7 +174,7 @@ const SettingsPage: React.FC = () => {
       <Card>
         <CardHeader
           title={t('settings.rulesTitle', 'Library rules')}
-          description={t('settings.rulesDescription', 'Loans, late fines and reservations.')}
+          description={t('settings.rulesDescription', 'Loans, late fines, reservations and first passwords.')}
         />
         <CardBody className="space-y-6">
           <section className="space-y-3">
@@ -205,6 +206,16 @@ const SettingsPage: React.FC = () => {
               )}
             </p>
             <HoldHoursField draft={rules} onChange={setRules} />
+          </section>
+          <section className="space-y-3 border-t border-gray-100 pt-6 dark:border-gray-800">
+            <SectionLabel>{t('settings.accountsTitle', 'Accounts')}</SectionLabel>
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              {t(
+                'settings.accountsDescription',
+                'Passwords the library sets, when it adds members or gives someone a new password.'
+              )}
+            </p>
+            <InitialPasswordField draft={rules} onChange={setRules} />
           </section>
         </CardBody>
         <SaveBar

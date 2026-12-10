@@ -35,7 +35,7 @@ export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
 
 interface UserCreateInput extends MemberRecordInput {
-  email: string;
+  email?: string | null;
   password: string;
   firstName: string;
   lastName: string;
@@ -64,15 +64,44 @@ export function checkPassword(password: string | null | undefined): asserts pass
 interface UserFilter {
   search?: string | null;
   category?: MemberCategory | null;
+  status?: "ACTIVE" | "INACTIVE" | null;
 }
 
-function userSearch({ search, category }: UserFilter): Prisma.UserWhereInput {
+/** When a password set by the library stops working if unchanged. */
+export async function initialPasswordExpiry(db: Ctx["prisma"]): Promise<Date> {
+  const { initialPasswordDays } = await getInstitution(db);
+  return new Date(Date.now() + initialPasswordDays * 86_400_000);
+}
+
+/** The account someone signs in to: by email if it looks like one, else by matricule. */
+export async function accountFor(db: Ctx["prisma"], identifier: string): Promise<User | null> {
+  if (identifier.includes("@")) {
+    return (
+      (await db.user.findUnique({ where: { email: identifier } })) ??
+      (await db.user.findFirst({ where: { email: { equals: identifier, mode: "insensitive" } }, orderBy: { createdAt: "asc" } }))
+    );
+  }
+  const matricule = identifier.replace(/\s+/g, "").toUpperCase();
+  return matricule ? db.user.findUnique({ where: { matricule } }) : null;
+}
+
+/** An email to keep: trimmed, checked, or null when left blank. */
+function emailOrNull(value: string | null | undefined): string | null {
+  const email = value?.trim() ?? "";
+  if (!email) return null;
+  if (!EMAIL_REGEX.test(email)) throw userError("Invalid email format");
+  return email;
+}
+
+function userSearch({ search, category, status }: UserFilter): Prisma.UserWhereInput {
   const term = search?.trim();
   // "Ada Lovelace" matches first and last name together, in either order.
   const words = term ? term.split(/\s+/).slice(0, 4) : [];
   return {
     deletedAt: null,
     ...(category && { category }),
+    ...(status === "ACTIVE" && { inactiveAt: null }),
+    ...(status === "INACTIVE" && { inactiveAt: { not: null } }),
     ...(term && {
       AND: words.map((word) => ({
         OR: [
@@ -197,7 +226,9 @@ export const userResolvers = {
   Mutation: {
     signup: async (_: unknown, { input }: { input: UserCreateInput }, ctx: Ctx) => {
       if (!signupPerAddress.take(ctx.ip)) throw tooManyAttempts();
-      const { email, password, firstName, lastName } = input;
+      const { password, firstName, lastName } = input;
+      // Someone signing themselves up has no matricule on file: their email is how they sign in.
+      const email = input.email?.trim() ?? "";
       if (!EMAIL_REGEX.test(email)) throw userError("Invalid email format");
       checkPassword(password);
 
@@ -217,15 +248,28 @@ export const userResolvers = {
       return startSession(ctx, user);
     },
 
-    login: async (_: unknown, { input }: { input: { email: string; password: string } }, ctx: Ctx) => {
+    login: async (
+      _: unknown,
+      { input }: { input: { identifier?: string | null; email?: string | null; password: string } },
+      ctx: Ctx,
+    ) => {
+      // Email or matricule; `email` is what older clients send.
+      const identifier = (input.identifier ?? input.email ?? "").trim().slice(0, 254);
+      if (!identifier) throw userError("Enter your email or matricule");
       // Charged up front; a correct password hands the attempts back.
-      const accountKey = `${ctx.ip}:${input.email.toLowerCase()}`;
+      const accountKey = `${ctx.ip}:${identifier.toLowerCase()}`;
       if (!loginPerAccount.take(accountKey) || !loginPerAddress.take(ctx.ip)) throw tooManyAttempts();
 
-      const user = await ctx.prisma.user.findUnique({ where: { email: input.email } });
+      const user = await accountFor(ctx.prisma, identifier);
       // One message for both failures, so the form does not reveal which accounts exist.
       const valid = user && !user.deletedAt && (await bcrypt.compare(input.password, user.password));
-      if (!user || !valid) throw userError("Invalid email or password");
+      if (!user || !valid) throw userError("Invalid email, matricule or password");
+
+      // Past the password, saying why is safe: only the account holder gets here.
+      if (user.inactiveAt) throw userError("This account is inactive. Ask the library to reactivate it.");
+      if (user.requiresPasswordChange && user.passwordExpiresAt && user.passwordExpiresAt < new Date()) {
+        throw userError("This password has expired because it was never changed. Ask the library for a new one.");
+      }
 
       loginPerAccount.clear(accountKey);
       loginPerAddress.release(ctx.ip);
@@ -242,19 +286,22 @@ export const userResolvers = {
       const role = input.role ?? "USER";
       if (role !== "USER" && viewer.role !== "ADMIN") throw forbidden("Only admins can create staff accounts");
 
-      const email = input.email.trim();
-      if (!EMAIL_REGEX.test(email)) throw userError("Invalid email format");
+      const email = emailOrNull(input.email);
       checkPassword(input.password);
       const firstName = input.firstName.trim();
       const lastName = input.lastName.trim();
       if (!firstName || !lastName) throw userError("Enter the first and last name");
 
-      const existing = await ctx.prisma.user.findUnique({ where: { email } });
-      if (existing) throw userError("User with this email already exists");
+      if (email && (await ctx.prisma.user.findUnique({ where: { email } }))) {
+        throw userError("User with this email already exists");
+      }
       const record = memberRecord(input, null);
+      // Something to sign in with.
+      if (!email && !record.matricule) throw userError("Enter an email or a matricule: the person signs in with one of them");
       await checkMatriculeFree(ctx.prisma, record.matricule, null);
       await checkAcademicLinks(ctx.prisma, record);
 
+      const mustChange = input.requiresPasswordChange ?? true;
       return ctx.prisma.user
         .create({
           data: {
@@ -264,7 +311,8 @@ export const userResolvers = {
             firstName,
             lastName,
             role,
-            requiresPasswordChange: input.requiresPasswordChange ?? true,
+            requiresPasswordChange: mustChange,
+            passwordExpiresAt: mustChange ? await initialPasswordExpiry(ctx.prisma) : null,
           },
         })
         .catch(matriculeTaken);
@@ -314,12 +362,18 @@ export const userResolvers = {
       await checkMatriculeFree(ctx.prisma, data.matricule as string | null | undefined, id);
       await checkAcademicLinks(ctx.prisma, data);
 
-      const email = input.email?.trim();
-      if (email && email !== existing.email) {
-        if (!EMAIL_REGEX.test(email)) throw userError("Invalid email format");
-        const taken = await ctx.prisma.user.findUnique({ where: { email } });
-        if (taken) throw userError("Email already in use");
-        data.email = email;
+      if (input.email !== undefined) {
+        const email = emailOrNull(input.email);
+        if (email !== existing.email) {
+          if (email && (await ctx.prisma.user.findUnique({ where: { email } }))) throw userError("Email already in use");
+          data.email = email;
+        }
+      }
+      // Whatever changed, the person keeps something to sign in with.
+      const matriculeAfter = data.matricule !== undefined ? data.matricule : existing.matricule;
+      const emailAfter = data.email !== undefined ? data.email : existing.email;
+      if (!emailAfter && !matriculeAfter) {
+        throw userError("Enter an email or a matricule: the person signs in with one of them");
       }
 
       if (input.password) {
@@ -335,12 +389,17 @@ export const userResolvers = {
             if (!ok) throw userError("Current password is incorrect");
           }
           data.requiresPasswordChange = false;
-        } else if (input.requiresPasswordChange != null) {
-          data.requiresPasswordChange = input.requiresPasswordChange;
+          data.passwordExpiresAt = null;
+        } else {
+          // Set by staff: like a new account's, it must be changed, and lapses if it is not.
+          const mustChange = input.requiresPasswordChange ?? true;
+          data.requiresPasswordChange = mustChange;
+          data.passwordExpiresAt = mustChange ? await initialPasswordExpiry(ctx.prisma) : null;
         }
         data.password = await bcrypt.hash(input.password, 10);
       } else if (manages && !isSelf && input.requiresPasswordChange != null) {
         data.requiresPasswordChange = input.requiresPasswordChange;
+        if (!input.requiresPasswordChange) data.passwordExpiresAt = null;
       }
 
       const updated = await ctx.prisma.user.update({ where: { id }, data }).catch(matriculeTaken);
@@ -356,6 +415,16 @@ export const userResolvers = {
       if (!user || user.deletedAt) throw userError("User not found");
 
       return ctx.prisma.user.update({ where: { id }, data: { deletedAt: new Date() } });
+    },
+
+    setUserInactive: async (_: unknown, { id, inactive }: { id: string; inactive: boolean }, ctx: Ctx) => {
+      const viewer = requireStaff(ctx, "Only library staff can deactivate accounts");
+      const user = await ctx.prisma.user.findUnique({ where: { id } });
+      if (!user || user.deletedAt) throw userError("User not found");
+      if (!canManage(viewer, user)) throw forbidden();
+      if (inactive && user.id === viewer.userId) throw userError("You cannot deactivate your own account");
+      if (inactive === !!user.inactiveAt) return user;
+      return ctx.prisma.user.update({ where: { id }, data: { inactiveAt: inactive ? new Date() : null } });
     },
 
     restoreUser: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
@@ -395,6 +464,13 @@ export const userResolvers = {
       ctx.prisma.borrow.findMany({ where: { userId: parent.id } }),
 
     requiresPasswordChange: (parent: User) => parent.requiresPasswordChange ?? false,
+
+    inactiveAt: (parent: User, _: unknown, ctx: Ctx) =>
+      ctx.userId === parent.id || isStaff(ctx.role) ? parent.inactiveAt : null,
+
+    // Staff only: when a password they set lapses, if it is still unchanged.
+    passwordExpiresAt: (parent: User, _: unknown, ctx: Ctx) =>
+      isStaff(ctx.role) && parent.requiresPasswordChange ? parent.passwordExpiresAt : null,
 
     heldLoanCount: (parent: User, _: unknown, ctx: Ctx) =>
       ctx.prisma.borrow.count({ where: { userId: parent.id, status: { in: HELD_STATUSES } } }),

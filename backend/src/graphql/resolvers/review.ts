@@ -48,7 +48,7 @@ export const reviewResolvers = {
         data: {
           book: { connect: { id: input.bookId } },
           user: { connect: { id: userId } },
-          userEmail: user.email,
+          userEmail: user.email ?? "",
           userName: `${user.firstName} ${user.lastName}`,
           rating: input.rating,
           comment: input.comment ?? null,
@@ -91,5 +91,8 @@ export const reviewResolvers = {
     // author (who needs it to find their own review) and staff see it.
     userEmail: (parent: Review, _: unknown, ctx: Ctx) =>
       parent.userId === ctx.userId || isStaff(ctx.role) ? parent.userEmail : "",
+
+    // How the author finds their own review: by account, as they may have no email.
+    mine: (parent: Review, _: unknown, ctx: Ctx) => !!ctx.userId && parent.userId === ctx.userId,
   },
 };

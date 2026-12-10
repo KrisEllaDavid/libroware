@@ -45,7 +45,7 @@ interface Fine {
     id: string;
     dueDate: string;
     returnedAt: string | null;
-    user: { id: string; firstName: string; lastName: string; email: string };
+    user: { id: string; firstName: string; lastName: string; email: string | null; matricule: string | null };
     book: { id: string; title: string };
   };
 }
@@ -241,7 +241,7 @@ const FinesManagement: React.FC = () => {
                           {fine.borrow.user.firstName} {fine.borrow.user.lastName}
                         </p>
                         <p className="truncate text-xs text-gray-500 dark:text-gray-400">
-                          {fine.borrow.user.email}
+                          {fine.borrow.user.email ?? fine.borrow.user.matricule}
                         </p>
                         <StackedMeta showBelow="md">{fine.borrow.book.title}</StackedMeta>
                         <StackedMeta showBelow="sm">

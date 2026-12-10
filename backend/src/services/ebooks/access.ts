@@ -60,7 +60,7 @@ export function verifyLink(token: string, storedFileId: string): LinkClaim | nul
 
 /** Why this person may not open the book's e-book, or null if they may. */
 export function refusal(book: Book, user: User | null, download: boolean): string | null {
-  if (!user || user.deletedAt) return "Sign in to read this book";
+  if (!user || user.deletedAt || user.inactiveAt) return "Sign in to read this book";
   if (book.deletedAt || book.format === "PHYSICAL") return "This e-book is no longer available";
   if (download && book.ebookAccess !== "DOWNLOAD") return "This e-book can be read in the app only";
   return null;
@@ -70,7 +70,7 @@ export function refusal(book: Book, user: User | null, download: boolean): strin
 export async function stampFor(db: Db, user: User): Promise<Stamp> {
   const institution = await getInstitution(db);
   const name = `${user.firstName} ${user.lastName}`.trim();
-  const id = user.matricule ?? user.email;
+  const id = user.matricule ?? user.email ?? user.id;
   const owner = institution.name || "Libroware";
   return {
     mark: `${name} · ${id}`,

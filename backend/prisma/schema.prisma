@@ -9,7 +9,9 @@ datasource db {
 
 model User {
   id                     String      @id @default(uuid())
-  email                  String      @unique
+  /// Optional: members imported from a list often have none, and sign in
+  /// with their matricule instead.
+  email                  String?     @unique
   password               String
   firstName              String
   lastName               String
@@ -24,6 +26,12 @@ model User {
   photoFileId            String?     @unique
   photoFile              StoredFile? @relation("UserPhoto", fields: [photoFileId], references: [id], onDelete: SetNull)
   requiresPasswordChange Boolean?    @default(true)
+  /// A password set by the library (at creation, import or reset) stops
+  /// working on this date if it is still unchanged.
+  passwordExpiresAt      DateTime?
+  /// Inactive: cannot sign in or borrow, and kept with its history. Set by
+  /// staff, or by an import for students missing from the new year's list.
+  inactiveAt             DateTime?
 
   // The person's record, kept by the library. Which fields apply depends on
   // the category; the others are left empty.
@@ -65,6 +73,7 @@ model User {
   @@index([role])
   @@index([category])
   @@index([deletedAt])
+  @@index([inactiveAt])
   @@index([unitId])
   @@index([levelId])
 }
@@ -339,6 +348,8 @@ model Institution {
   currency             String  @default("XAF")
   /// How long a returned copy is held for the next person in the queue.
   reservationHoldHours Int     @default(48)
+  /// Days a password set by the library keeps working if it is not changed.
+  initialPasswordDays  Int     @default(30)
 
   /// Where new files are stored. Files already stored keep their driver.
   storageDriver StorageDriver @default(LOCAL)

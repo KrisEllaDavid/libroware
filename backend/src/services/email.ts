@@ -23,16 +23,17 @@ const transporter: Transporter | null = config.smtp
 export const emailEnabled = transporter !== null;
 
 interface Mail {
-  to: string;
+  /** Members with no email on file get nothing. */
+  to: string | null;
   subject: string;
   text: string;
   html: string;
 }
 
 export async function sendMail(mail: Mail): Promise<void> {
-  if (!transporter || !config.smtp) return;
+  if (!transporter || !config.smtp || !mail.to) return;
   try {
-    await transporter.sendMail({ from: config.smtp.from, ...mail });
+    await transporter.sendMail({ from: config.smtp.from, ...mail, to: mail.to });
   } catch (err) {
     console.error(`[email] failed to send to ${mail.to} (${mail.subject}):`, (err as Error).message);
   }

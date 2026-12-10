@@ -146,7 +146,7 @@ const DeletedRecords: React.FC = () => {
                         {u.firstName} {u.lastName}
                       </p>
                       <p className="truncate text-xs text-gray-500 dark:text-gray-400">
-                        {u.email}
+                        {u.email ?? u.matricule}
                       </p>
                       <StackedMeta showBelow="sm">
                         {t('deletedRecords.colDeletedOn')}: {fmtDate(u.deletedAt)}

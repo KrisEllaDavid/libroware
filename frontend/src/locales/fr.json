@@ -30,7 +30,9 @@
     "signInBtn":        "Se connecter",
     "show":             "Afficher",
     "hide":             "Masquer",
-    "invalidResponse":  "Réponse invalide du serveur"
+    "invalidResponse":  "Réponse invalide du serveur",
+    "emailOrMatricule": "E-mail ou matricule",
+    "identifierPlaceholder": "nom@ecole.edu ou 21A1234"
   },
   "setup": {
     "welcome":      "Bienvenue sur Libroware",
@@ -476,7 +478,7 @@
     "institutionTitle": "Établissement",
     "institutionDescription": "Le nom, les coordonnées et les couleurs que voient les utilisateurs.",
     "rulesTitle":   "Règles de la bibliothèque",
-    "rulesDescription": "Prêts, amendes de retard et réservations.",
+    "rulesDescription": "Prêts, amendes de retard, réservations et premiers mots de passe.",
     "loansTitle":   "Prêts",
     "loansDescription": "Les livres à la fois comptent aussi les demandes en attente d'approbation. Un renouvellement accorde une nouvelle durée de prêt : les membres renouvellent depuis leurs prêts tant que personne n'attend le livre, et l'accueil peut prolonger n'importe quel prêt. Mettez 0 livre à la fois pour fermer l'emprunt à un groupe.",
     "loanWho":      "Membres",
@@ -503,7 +505,12 @@
     "saved":        "Paramètres enregistrés",
     "logoDescription": "Affiché à côté de Libroware dans l'en-tête et sur la page de connexion. Enregistré dès que vous le choisissez.",
     "logoSaved":    "Logo mis à jour",
-    "logoRemoved":  "Logo retiré"
+    "logoRemoved":  "Logo retiré",
+    "accountsTitle": "Comptes",
+    "accountsDescription": "Les mots de passe fixés par la bibliothèque, à l'ajout d'un membre ou quand elle en donne un nouveau.",
+    "initialPasswordLabel": "Un premier mot de passe non changé reste valable (jours)",
+    "initialPasswordHint": "Les membres le changent à leur première connexion. S'ils ne le font jamais, il cesse de fonctionner après ce nombre de jours et la bibliothèque leur en donne un nouveau.",
+    "initialPasswordInvalid": "Entrez un nombre entier de jours entre 1 et 365."
   },
   "members": {
     "title": "Membres",
@@ -588,7 +595,30 @@
     "activeLoans": "En prêt",
     "overdueLoans": "En retard",
     "owed": "Dû",
-    "since": "Membre depuis le {{date}}"
+    "since": "Membre depuis le {{date}}",
+    "emailOrMatriculeRequired": "Saisissez un e-mail ou un matricule : la personne se connecte avec l'un des deux.",
+    "emailOptionalHint": "Facultatif s'il y a un matricule : la personne peut se connecter avec l'un ou l'autre.",
+    "passwordExpiryHint_one": "S'il n'est jamais changé, il cesse de fonctionner après {{count}} jour.",
+    "passwordExpiryHint_other": "S'il n'est jamais changé, il cesse de fonctionner après {{count}} jours.",
+    "signsInWith": "Se connecte avec",
+    "status": "Statut",
+    "statusFilter": {
+      "ACTIVE": "Actifs",
+      "INACTIVE": "Inactifs",
+      "ALL": "Tout le monde"
+    },
+    "inactive": "Compte inactif",
+    "activeAccount": "Actif : peut se connecter et emprunter",
+    "inactiveSince": "Compte désactivé le {{date}}",
+    "inactiveHint": "Ne peut ni se connecter ni emprunter. La fiche et l'historique sont conservés.",
+    "passwordExpires": "Premier mot de passe valable jusqu'au {{date}}",
+    "passwordExpired": "Premier mot de passe expiré le {{date}} : donnez-en un nouveau.",
+    "deactivate": "Désactiver le compte",
+    "reactivate": "Réactiver le compte",
+    "deactivateHint": "La personne est déconnectée et ne peut plus se connecter ni emprunter tant que le compte n'est pas réactivé. Rien n'est supprimé.",
+    "deactivated": "Compte de {{name}} désactivé",
+    "reactivated": "Compte de {{name}} réactivé",
+    "cannotDeactivateSelf": "Vous ne pouvez pas désactiver votre propre compte."
   },
   "wizard": {
     "title":        "Configurer votre bibliothèque",

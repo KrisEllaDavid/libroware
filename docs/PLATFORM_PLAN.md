@@ -322,6 +322,27 @@ Progress:
       panel and the phone menu no longer cast a shadow at the screen's edge, and can no longer
       be reached with Tab while closed. If a book's watermark setting is changed after readers
       started it, their saved places shift by one block (the stamp line counts in CFIs).
+- [x] Accounts for the import centre (2026-12-10), the groundwork for importing member lists.
+      **Email is optional**: an account needs an email or a matricule, and keeps one (a
+      change that would leave neither is refused, a category change that drops the
+      matricule included). **Sign-in takes either** [D4]: anything with "@" is an email
+      (exact first, then ignoring case), anything else a matricule (case and spaces
+      ignored). The form reads "Email or matricule"; older clients sending `email` still
+      work. A wrong password still gets one message for both; past the password, an
+      inactive account or a lapsed first password is told why. **First passwords lapse**:
+      a password set by staff (new account or reset) must be changed at first sign-in, and
+      stops working after `Institution.initialPasswordDays` (default 30, 1 to 365, in
+      **Settings → Library rules → Accounts**) if it never is; the member's own password has
+      no deadline. The member form says how long, and the record shows the date to staff.
+      **Accounts can be switched off** (`User.inactiveAt`, `setUserInactive`): staff who
+      keep the record switch it off or back on from the record, never their own. It is
+      signed out at once (open screens included), cannot sign in, and the desk cannot lend
+      to it or approve its requests. Nothing is deleted. The member list shows active
+      accounts by default; an Active / Inactive / Everyone filter appears once any account
+      is switched off, and inactive ones carry a tag. Where an email was shown (the menu,
+      lists, the recycle bin, fines, the audit log), the matricule stands in. Reviews now
+      say whether the reader wrote them (`Review.mine`) instead of being matched by email.
+      Emails are skipped for members without an address.
 
 ## 7. Phase 5: UI rebuild (shadcn, responsive per role)
 

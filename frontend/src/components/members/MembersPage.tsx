@@ -30,6 +30,8 @@ import { CATEGORIES, categoryLabel, recordSummary } from './memberFields';
 const PAGE_SIZE = 25;
 
 type Filter = MemberCategory | 'ALL';
+type Status = 'ACTIVE' | 'INACTIVE' | 'ALL';
+const STATUSES: Status[] = ['ACTIVE', 'INACTIVE', 'ALL'];
 
 /**
  * Admin → Users: everyone with an account, and the record the library keeps
@@ -45,6 +47,8 @@ const MembersPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [term, setTerm] = useState('');
   const [filter, setFilter] = useState<Filter>('ALL');
+  // Switched-off accounts stay out of the way until asked for.
+  const [status, setStatus] = useState<Status>('ACTIVE');
   const [page, setPage] = useState(0);
   const [viewing, setViewing] = useState<User | null>(null);
   const [editing, setEditing] = useState<{ member: User | null } | null>(null);
@@ -55,19 +59,21 @@ const MembersPage: React.FC = () => {
     const timer = setTimeout(() => setTerm(search.trim()), 250);
     return () => clearTimeout(timer);
   }, [search]);
-  useEffect(() => setPage(0), [term, filter]);
+  useEffect(() => setPage(0), [term, filter, status]);
 
-  const { data, loading, error, refetch } = useQuery<{ users: User[]; usersCount: number }>(GET_USERS, {
+  const { data, loading, error, refetch } = useQuery<{ users: User[]; usersCount: number; inactiveCount: number }>(GET_USERS, {
     variables: {
       skip: page * PAGE_SIZE,
       take: PAGE_SIZE,
       search: term || null,
       category: filter === 'ALL' ? null : filter,
+      status: status === 'ALL' ? null : status,
     },
     fetchPolicy: 'cache-and-network',
   });
   const users = data?.users ?? [];
   const total = data?.usersCount ?? 0;
+  const showStatus = !!data?.inactiveCount || status !== 'ACTIVE';
 
   const [deleteUser, { loading: deletingUser }] = useMutation(DELETE_USER, { errorPolicy: 'none' });
 
@@ -111,7 +117,7 @@ const MembersPage: React.FC = () => {
       );
     }
     if (users.length === 0) {
-      const filtered = !!term || filter !== 'ALL';
+      const filtered = !!term || filter !== 'ALL' || showStatus;
       return (
         <EmptyState
           icon="users"
@@ -129,6 +135,8 @@ const MembersPage: React.FC = () => {
                 onClick={() => {
                   setSearch('');
                   setFilter('ALL');
+                  // Nobody active matches: widen to everyone rather than show the same empty list.
+                  setStatus(status === 'ACTIVE' && !term && filter === 'ALL' ? 'ALL' : 'ACTIVE');
                 }}
               >
                 {t('members.clearFilters', 'Clear the search')}
@@ -165,7 +173,7 @@ const MembersPage: React.FC = () => {
                 </button>
                 <p className="mt-0.5 truncate text-[0.8125rem] text-gray-500 dark:text-gray-400">
                   {summary ? <span className="font-medium text-gray-700 dark:text-gray-300">{summary}</span> : u.email}
-                  {summary && <span className="hidden md:inline"> · {u.email}</span>}
+                  {summary && u.email && <span className="hidden md:inline"> · {u.email}</span>}
                 </p>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   <Tag tone="neutral" size="sm">
@@ -176,7 +184,12 @@ const MembersPage: React.FC = () => {
                       {role}
                     </Tag>
                   )}
-                  {u.requiresPasswordChange && (
+                  {u.inactiveAt && (
+                    <Tag tone="danger" size="sm">
+                      {t('members.inactive', 'Inactive')}
+                    </Tag>
+                  )}
+                  {u.requiresPasswordChange && !u.inactiveAt && (
                     <Tag tone="warning" size="sm">
                       {t('users.newAccount')}
                     </Tag>
@@ -248,8 +261,16 @@ const MembersPage: React.FC = () => {
             />
           }
         />
-        <div className="overflow-x-auto border-b border-gray-100 px-4 py-3 dark:border-gray-800 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 overflow-x-auto border-b border-gray-100 px-4 py-3 dark:border-gray-800 sm:px-6">
           <Segmented options={filters} value={filter} onChange={setFilter} size="sm" />
+          {showStatus && (
+            <Segmented
+              options={STATUSES.map((s) => ({ value: s, label: t(`members.statusFilter.${s}`) }))}
+              value={status}
+              onChange={setStatus}
+              size="sm"
+            />
+          )}
         </div>
 
         {renderList()}
@@ -264,6 +285,10 @@ const MembersPage: React.FC = () => {
         onEdit={() => {
           setEditing({ member: viewing });
           setViewing(null);
+        }}
+        onChanged={(patch) => {
+          setViewing((v) => (v && v.id === patch.id ? { ...v, ...patch } : v));
+          refetch();
         }}
       />
 

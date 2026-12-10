@@ -123,13 +123,18 @@ export interface AcademicStructure {
 
 export interface User extends Partial<MemberRecord> {
   id: string;
-  email: string;
+  /** Members imported from a list may have none: they sign in with their matricule. */
+  email: string | null;
   firstName: string;
   lastName: string;
   role: Role;
   profilePicture?: string;
   createdAt: string;
   requiresPasswordChange?: boolean;
+  /** When a password set by the library stops working if never changed (staff view only). */
+  passwordExpiresAt?: string | null;
+  /** Set while the account is switched off: no sign-in, no loans. */
+  inactiveAt?: string | null;
   activeBorrowCount?: number;
   overdueBorrowCount?: number;
   outstandingFines?: number;
@@ -157,6 +162,8 @@ export interface Institution {
   /** ISO 4217 code, e.g. XAF. */
   currency: string;
   reservationHoldHours: number;
+  /** How long a password set by the library works if the member never changes it. */
+  initialPasswordDays: number;
   /** One per member category, in the order students, teachers, staff, visitors. */
   loanRules: LoanRule[];
 }

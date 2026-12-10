@@ -9,13 +9,18 @@ scalar DateTime
 
 type User {
   id: ID!
-  email: String!
+  "Optional: members imported from a list often sign in with their matricule instead."
+  email: String
   firstName: String!
   lastName: String!
   role: Role!
   "The photo's address: /files/<id> once stored here."
   profilePicture: String
   requiresPasswordChange: Boolean
+  "Staff only: when a password set by the library stops working, if it is still unchanged."
+  passwordExpiresAt: DateTime
+  "Set while the account is inactive: it cannot sign in or borrow. Seen by the person and staff."
+  inactiveAt: DateTime
   "Who they are to the institution. Their role decides what they can do."
   category: MemberCategory!
   # The record below is shown to the person and to library staff; other members get null.
@@ -301,6 +306,8 @@ type Institution {
   currency: String!
   "How long a reserved copy is held for pickup once it becomes available."
   reservationHoldHours: Int!
+  "Days a password set by the library keeps working if it is not changed."
+  initialPasswordDays: Int!
   "One per member category, students first."
   loanRules: [LoanRule!]!
 }
@@ -310,6 +317,7 @@ input LibraryRulesInput {
   fineRatePerDay: Float
   currency: String
   reservationHoldHours: Int
+  initialPasswordDays: Int
   "Categories left out keep their rules."
   loanRules: [LoanRuleInput!]
 }
@@ -492,6 +500,9 @@ enum ReservationStatus {
 type Review {
   id: ID!
   book: Book!
+  "The signed-in person's own review."
+  mine: Boolean!
+  "Empty except to the author and staff, and for authors with no email."
   userEmail: String!
   userName: String!
   rating: Int!
@@ -533,7 +544,8 @@ type CategoryBorrowStat {
 }
 
 input UserCreateInput {
-  email: String!
+  "Optional when there is a matricule to sign in with. Self-registration requires one."
+  email: String
   password: String!
   firstName: String!
   lastName: String!
@@ -665,8 +677,16 @@ input ReviewUpdateInput {
 }
 
 input LoginInput {
-  email: String!
+  "An email or a matricule."
+  identifier: String
+  "Older clients: the same as identifier."
+  email: String
   password: String!
+}
+
+enum MemberStatus {
+  ACTIVE
+  INACTIVE
 }
 
 type AuthPayload {
@@ -679,9 +699,9 @@ type Query {
   me: User
   user(id: ID!): User
   "Search matches names, email, matricule and phone."
-  users(skip: Int, take: Int, search: String, category: MemberCategory): [User!]!
+  users(skip: Int, take: Int, search: String, category: MemberCategory, status: MemberStatus): [User!]!
   memberFieldValues(field: MemberTextField!): [String!]!
-  usersCount(search: String, category: MemberCategory): Int!
+  usersCount(search: String, category: MemberCategory, status: MemberStatus): Int!
   "Library staff."
   academicStructure: AcademicStructure!
   "Admins."
@@ -817,6 +837,8 @@ type Mutation {
   deleteReview(id: ID!): Review!
 
   # Restore / hard-delete (admin only)
+  "Library staff: an inactive account cannot sign in or borrow; its history is kept."
+  setUserInactive(id: ID!, inactive: Boolean!): User!
   restoreUser(id: ID!): User!
   hardDeleteUser(id: ID!): User!
   restoreBook(id: ID!): Book!
