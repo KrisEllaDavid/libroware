@@ -482,6 +482,8 @@ enum ImportKind {
   MEMBERS
   /// The book catalogue, matched on ISBN.
   BOOKS
+  /// E-book files from a ZIP, with a list naming each file's book.
+  EBOOKS
 }
 
 enum ImportStatus {
@@ -500,7 +502,12 @@ model ImportJob {
   id          String       @id @default(uuid())
   kind        ImportKind
   status      ImportStatus @default(DRAFT)
+  /// The list's name; for e-books, the ZIP's (kept under STORAGE_ROOT/imports
+  /// until the import has run or is deleted).
   fileName    String
+  /// E-books: the list's name, beside the ZIP or inside it; null when the
+  /// list was made from the files.
+  listName    String?
   /// The uploaded file, read again when another sheet or header row is chosen.
   source      Bytes
   sheetNames  String[]

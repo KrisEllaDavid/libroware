@@ -41,7 +41,7 @@ export type BookField = (typeof BOOK_FIELDS)[number];
 export const isBookField = (v: unknown): v is BookField => BOOK_FIELDS.includes(v as BookField);
 
 /** Headings each field goes by in lists, in English and French, as normaliseHeading gives them. */
-const HEADINGS: Record<BookField, string[]> = {
+export const BOOK_HEADING_NAMES: Record<BookField, string[]> = {
   ISBN: [
     "isbn", "isbn 13", "isbn13", "isbn 10", "isbn10", "n isbn", "no isbn", "numero isbn", "code isbn", "ean",
     "ean 13", "ean13", "code barre", "code barres", "code a barres", "barcode",
@@ -77,7 +77,7 @@ const HEADINGS: Record<BookField, string[]> = {
   DESCRIPTION: ["description", "resume", "summary", "abstract", "presentation", "quatrieme de couverture"],
 };
 
-const BOOK_HEADINGS: Headings<BookField> = { fields: BOOK_FIELDS, names: HEADINGS };
+const BOOK_HEADINGS: Headings<BookField> = { fields: BOOK_FIELDS, names: BOOK_HEADING_NAMES };
 
 /** Whether a cell reads as a column heading of a book list. */
 export const looksLikeBookHeading = looksLikeHeadingOf(BOOK_HEADINGS);
@@ -161,7 +161,8 @@ function storedForms(isbn: Isbn): string[] {
 // ── Reading a row ────────────────────────────────────────────────────────────
 
 export interface BookMessage {
-  field: BookField | null;
+  /** A BookField, or for e-books FILE or LABEL. */
+  field: string | null;
   severity: Severity;
   /** For the screen to say in the admin's language; `text` is the English. */
   code: string;
@@ -169,7 +170,7 @@ export interface BookMessage {
   value?: string;
 }
 
-const msg = (field: BookField | null, severity: Severity, code: string, text: string, value?: string): BookMessage => ({
+export const msg = (field: string | null, severity: Severity, code: string, text: string, value?: string): BookMessage => ({
   field,
   severity,
   code,
@@ -177,7 +178,7 @@ const msg = (field: BookField | null, severity: Severity, code: string, text: st
   ...(value !== undefined && { value }),
 });
 
-const fold = (text: string) => normaliseHeading(text);
+export const fold = (text: string) => normaliseHeading(text);
 
 /** A word in capitals: a surname as French lists write it ("NKOULOU"). */
 const inCapitals = (w: string) => /\p{L}/u.test(w) && w === w.toUpperCase() && w.replace(/[^\p{L}]/gu, "").length > 1;
@@ -232,9 +233,9 @@ export function readCategories(cell: string): string[] {
     .map((c) => (c === c.toUpperCase() && /\p{L}/u.test(c) ? c[0]! + c.slice(1).toLowerCase() : c));
 }
 
-const categoryKey = (name: string) => fold(name);
+export const categoryKey = (name: string) => fold(name);
 
-function yearOf(text: string): number | null {
+export function yearOf(text: string): number | null {
   const found = text.match(/(?:^|\D)(1\d{3}|20\d{2})(?:\D|$)/);
   if (!found) return null;
   const year = Number(found[1]);
@@ -254,7 +255,7 @@ function copiesOf(text: string): number | null {
   return found ? Number(found[1]) : null;
 }
 
-interface ReadRow {
+export interface ReadRow {
   isbn: Isbn | null;
   title: string;
   authors: string[];
@@ -271,11 +272,15 @@ interface ReadRow {
 
 /** `perCopy`: each row is one copy, and a column of copies means nothing. */
 function readRow(cells: string[], mapping: (BookField | null)[], perCopy: boolean): ReadRow {
-  const raw = (field: BookField) => {
+  return readBookCells((field) => {
     if (perCopy && field === "COPIES") return "";
     const column = mapping.indexOf(field);
     return column >= 0 ? (cells[column] ?? "") : "";
-  };
+  });
+}
+
+/** A book as a row describes it: `raw` gives a field's cell, or "" when no column holds it. */
+export function readBookCells(raw: (field: BookField) => string): ReadRow {
   const get = (field: BookField) => raw(field).replace(/\s+/g, " ").trim();
   const messages: BookMessage[] = [];
 
@@ -392,13 +397,13 @@ export interface BookPlanInput {
   options: BookImportOptions;
 }
 
-type Known = Pick<Book, "id" | "title" | "isbn" | "description" | "publishedAt" | "pageCount" | "format" | "quantity" | "available" | "deletedAt"> & {
+export type Known = Pick<Book, "id" | "title" | "isbn" | "description" | "publishedAt" | "pageCount" | "format" | "quantity" | "available" | "deletedAt"> & {
   authors: Pick<Author, "id" | "name">[];
   categories: Pick<Category, "id" | "name">[];
 };
 
 /** The books of the catalogue with one of these ISBNs, however it stores them. */
-async function booksWithIsbns(db: DbTx, isbns: Isbn[]): Promise<Map<string, Known>> {
+export async function booksWithIsbns(db: DbTx, isbns: Isbn[]): Promise<Map<string, Known>> {
   const forms = [...new Set(isbns.flatMap(storedForms))];
   if (!forms.length) return new Map();
   const found = await db.$queryRaw<{ id: string }[]>(
@@ -433,23 +438,95 @@ function byName<T extends { id: string; name: string }>(items: T[], key: (name: 
   return map;
 }
 
+/**
+ * The catalogue's authors and categories, loaded only if the rows name some:
+ * a row's names as the catalogue has them, or as new ones to add.
+ */
+export async function catalogueNames(db: DbTx, read: ReadRow[]) {
+  const [authors, categories] = await Promise.all([
+    read.some((r) => r.authors.length) ? db.author.findMany({ select: { id: true, name: true }, orderBy: { createdAt: "asc" } }) : [],
+    read.some((r) => r.categories.length) ? db.category.findMany({ select: { id: true, name: true }, orderBy: { createdAt: "asc" } }) : [],
+  ]);
+  const authorByKey = byName(authors, authorKey);
+  const categoryByKey = byName(categories, categoryKey);
+  const named = (names: string[], map: Map<string, { id: string; name: string }>, key: (n: string) => string): Named[] =>
+    names.map((name) => ({ id: map.get(key(name))?.id ?? null, key: key(name), name: map.get(key(name))?.name ?? name }));
+  return {
+    authorsOf: (r: ReadRow) => named(r.authors, authorByKey, authorKey),
+    categoriesOf: (r: ReadRow) => named(r.categories, categoryByKey, categoryKey),
+  };
+}
+
+/** Why a row cannot add a new book (no title, no year): each pushed as an error. */
+export function newBookProblems(r: ReadRow, error: (field: BookField, code: string, text: string, value?: string) => void): void {
+  if (!r.title) error("TITLE", "TITLE_MISSING", "The title is missing: a new book needs one.");
+  if (r.badYear) error("PUBLISHED", "PUBLISHED_INVALID", "Not a year of publication.", r.badYear);
+  else if (!r.year) error("PUBLISHED", "PUBLISHED_MISSING", "The year of publication is missing: a new book needs one.");
+}
+
+/** A new book's own fields, once newBookProblems has found none. */
+export function newBookData(r: ReadRow & { isbn: Isbn; year: number }): BookWrite["data"] {
+  return {
+    title: r.title,
+    isbn: r.isbn.isbn,
+    publishedAt: new Date(Date.UTC(r.year, 0, 1)),
+    ...(r.pages ? { pageCount: r.pages } : {}),
+    ...(r.description ? { description: r.description } : {}),
+  };
+}
+
+/**
+ * What a row changes in a book the catalogue has, copies aside: an empty cell
+ * changes nothing, and authors and categories are only added.
+ */
+export function changesTo(match: Known, r: ReadRow, authors: Named[], categories: Named[], messages: BookMessage[]) {
+  const data: BookWrite["data"] = {};
+  const changes: BookField[] = [];
+  if (r.title && fold(r.title) !== fold(match.title)) {
+    data.title = r.title;
+    changes.push("TITLE");
+    messages.push(msg("TITLE", "WARNING", "TITLE_CHANGES", "The catalogue has this ISBN under another title, which will change.", match.title));
+  }
+  if (r.badYear) messages.push(msg("PUBLISHED", "WARNING", "PUBLISHED_IGNORED", "Not a year of publication: left out.", r.badYear));
+  if (r.year && r.year !== match.publishedAt.getUTCFullYear()) {
+    data.publishedAt = new Date(Date.UTC(r.year, 0, 1));
+    changes.push("PUBLISHED");
+  }
+  if (r.pages && r.pages !== match.pageCount) {
+    data.pageCount = r.pages;
+    changes.push("PAGES");
+  }
+  if (r.description && r.description !== match.description) {
+    data.description = r.description;
+    changes.push("DESCRIPTION");
+  }
+  const hasAuthor = new Set(match.authors.map((a) => authorKey(a.name)));
+  const newAuthors = authors.filter((a) => !hasAuthor.has(a.key));
+  if (newAuthors.length) changes.push("AUTHORS");
+  const hasCategory = new Set(match.categories.map((c) => categoryKey(c.name)));
+  const newCategories = categories.filter((c) => !hasCategory.has(c.key));
+  if (newCategories.length) changes.push("CATEGORIES");
+  return { data, changes, authors: newAuthors, categories: newCategories };
+}
+
+/** Says which of a write's authors and categories are new to the catalogue. */
+export function noteNewNames(write: Pick<BookWrite, "authors" | "categories">, messages: BookMessage[]): void {
+  const newAuthors = write.authors.filter((a) => !a.id).map((a) => a.name);
+  const newCategories = write.categories.filter((c) => !c.id).map((c) => c.name);
+  if (newAuthors.length) messages.push(msg("AUTHORS", "INFO", "NEW_AUTHORS", "New in the catalogue.", newAuthors.join(", ")));
+  if (newCategories.length) messages.push(msg("CATEGORIES", "INFO", "NEW_CATEGORIES", "New in the catalogue.", newCategories.join(", ")));
+}
+
 export async function planBooks(db: DbTx, job: BookPlanInput): Promise<BooksPlan> {
   const { mapping, options } = job;
   const excluded = new Set(job.excluded);
   const perCopy = options.rowsAre === "COPIES";
   const read = job.rows.map((cells) => readRow(cells, mapping, perCopy));
 
-  const wantsAuthors = read.some((r) => r.authors.length);
-  const wantsCategories = read.some((r) => r.categories.length);
-  const [known, authors, categories] = await Promise.all([
+  const [known, names] = await Promise.all([
     booksWithIsbns(db, read.map((r) => r.isbn).filter((i): i is Isbn => !!i)),
-    wantsAuthors ? db.author.findMany({ select: { id: true, name: true }, orderBy: { createdAt: "asc" } }) : [],
-    wantsCategories ? db.category.findMany({ select: { id: true, name: true }, orderBy: { createdAt: "asc" } }) : [],
+    catalogueNames(db, read),
   ]);
-  const authorByKey = byName(authors, authorKey);
-  const categoryByKey = byName(categories, categoryKey);
-  const named = (names: string[], map: Map<string, { id: string; name: string }>, key: (n: string) => string): Named[] =>
-    names.map((name) => ({ id: map.get(key(name))?.id ?? null, key: key(name), name: map.get(key(name))?.name ?? name }));
 
   // The first row of the list with each ISBN (rows left out aside), and in
   // an inventory register, how many rows it has: rows with another title are
@@ -516,16 +593,14 @@ export async function planBooks(db: DbTx, job: BookPlanInput): Promise<BooksPlan
       messages.push(msg("COPIES", "INFO", "COPIES_COUNTED", "Rows of the list with this ISBN, counted as copies.", String(counted)));
     }
 
-    const bookAuthors = named(r.authors, authorByKey, authorKey);
-    const bookCategories = named(r.categories, categoryByKey, categoryKey);
+    const bookAuthors = names.authorsOf(r);
+    const bookCategories = names.categoriesOf(r);
     let write: BookWrite | null = null;
     let copies: number | null = null;
     const changes: BookField[] = [];
 
     if (!match) {
-      if (!r.title) error("TITLE", "TITLE_MISSING", "The title is missing: a new book needs one.");
-      if (r.badYear) error("PUBLISHED", "PUBLISHED_INVALID", "Not a year of publication.", r.badYear);
-      else if (!r.year) error("PUBLISHED", "PUBLISHED_MISSING", "The year of publication is missing: a new book needs one.");
+      newBookProblems(r, error);
       copies = counted ?? 1;
       if (counted === null && mapping.includes("COPIES")) {
         messages.push(msg("COPIES", "INFO", "COPIES_DEFAULT", "No number of copies: one copy."));
@@ -533,44 +608,16 @@ export async function planBooks(db: DbTx, job: BookPlanInput): Promise<BooksPlan
       if (copies === 0) error("COPIES", "COPIES_ZERO", "A printed book needs at least one copy.");
       if (r.isbn && r.year && r.title && copies > 0) {
         write = {
-          data: {
-            title: r.title,
-            isbn: r.isbn.isbn,
-            publishedAt: new Date(Date.UTC(r.year, 0, 1)),
-            ...(r.pages ? { pageCount: r.pages } : {}),
-            ...(r.description ? { description: r.description } : {}),
-          },
+          data: newBookData({ ...r, isbn: r.isbn, year: r.year }),
           quantity: copies,
           authors: bookAuthors,
           categories: bookCategories,
         };
       }
     } else if (!match.deletedAt) {
-      const data: BookWrite["data"] = {};
-      if (r.title && fold(r.title) !== fold(match.title)) {
-        data.title = r.title;
-        changes.push("TITLE");
-        messages.push(msg("TITLE", "WARNING", "TITLE_CHANGES", "The catalogue has this ISBN under another title, which will change.", match.title));
-      }
-      if (r.badYear) messages.push(msg("PUBLISHED", "WARNING", "PUBLISHED_IGNORED", "Not a year of publication: left out.", r.badYear));
-      if (r.year && r.year !== match.publishedAt.getUTCFullYear()) {
-        data.publishedAt = new Date(Date.UTC(r.year, 0, 1));
-        changes.push("PUBLISHED");
-      }
-      if (r.pages && r.pages !== match.pageCount) {
-        data.pageCount = r.pages;
-        changes.push("PAGES");
-      }
-      if (r.description && r.description !== match.description) {
-        data.description = r.description;
-        changes.push("DESCRIPTION");
-      }
-      const hasAuthor = new Set(match.authors.map((a) => authorKey(a.name)));
-      const newAuthors = bookAuthors.filter((a) => !hasAuthor.has(a.key));
-      if (newAuthors.length) changes.push("AUTHORS");
-      const hasCategory = new Set(match.categories.map((c) => categoryKey(c.name)));
-      const newCategories = bookCategories.filter((c) => !hasCategory.has(c.key));
-      if (newCategories.length) changes.push("CATEGORIES");
+      const found = changesTo(match, r, bookAuthors, bookCategories, messages);
+      const { data } = found;
+      changes.push(...found.changes);
 
       // Copies: those out on loan stay out, and the library cannot hold fewer.
       let delta = 0;
@@ -596,7 +643,7 @@ export async function planBooks(db: DbTx, job: BookPlanInput): Promise<BooksPlan
           copies = wanted;
         }
       }
-      write = { data, ...(delta ? { delta } : {}), authors: newAuthors, categories: newCategories };
+      write = { data, ...(delta ? { delta } : {}), authors: found.authors, categories: found.categories };
     }
 
     let outcome: Outcome;
@@ -609,14 +656,7 @@ export async function planBooks(db: DbTx, job: BookPlanInput): Promise<BooksPlan
       outcome = changes.length ? "UPDATE" : "UNCHANGED";
       if (outcome === "UNCHANGED") write = null;
     }
-    if (write) {
-      const newAuthors = write.authors.filter((a) => !a.id).map((a) => a.name);
-      const newCategories = write.categories.filter((c) => !c.id).map((c) => c.name);
-      if (newAuthors.length) messages.push(msg("AUTHORS", "INFO", "NEW_AUTHORS", "New in the catalogue.", newAuthors.join(", ")));
-      if (newCategories.length) {
-        messages.push(msg("CATEGORIES", "INFO", "NEW_CATEGORIES", "New in the catalogue.", newCategories.join(", ")));
-      }
-    }
+    if (write) noteNewNames(write, messages);
     done(outcome, { copies, changes, write });
   });
 

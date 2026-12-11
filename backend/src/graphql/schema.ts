@@ -912,6 +912,8 @@ enum ImportKind {
   MEMBERS
   "The book catalogue, matched on ISBN."
   BOOKS
+  "E-book files from a ZIP, with a list naming each file's book."
+  EBOOKS
 }
 
 enum ImportStatus {
@@ -970,10 +972,14 @@ type ImportJob {
   "Rows below the headings."
   rowCount: Int!
   excludedCount: Int!
-  "A members import's options (null for books)."
+  "A members import's options (null for others)."
   options: MemberImportOptions
-  "A books import's options (null for members)."
+  "A books import's options (null for others)."
   bookOptions: BookImportOptions
+  "An e-books import's options (null for others)."
+  ebookOptions: EbookImportOptions
+  "An e-books import's ZIP and list (null for others)."
+  archive: ImportArchive
   total: Int!
   processed: Int!
   created: Int!
@@ -1046,6 +1052,29 @@ input BookImportOptionsInput {
   copies: BookCopiesMode!
 }
 
+"The ZIP of an e-books import, kept on the server until the import has run."
+type ImportArchive {
+  name: String!
+  "In bytes; null once the ZIP is no longer on the server."
+  size: Float
+  "The PDF and EPUB files in it; null once the ZIP is no longer on the server."
+  files: Int
+  "The list's name, beside the ZIP or in it; null when the list was made from the files."
+  list: String
+}
+
+"For books that get their first e-book file from the import; others keep their own."
+type EbookImportOptions {
+  access: EbookAccess!
+  "Stamp each reader's copy with their name and ID number."
+  watermark: Boolean!
+}
+
+input EbookImportOptionsInput {
+  access: EbookAccess!
+  watermark: Boolean!
+}
+
 "The check before an import runs (a dry run): nothing is written."
 type ImportPreview {
   create: Int!
@@ -1062,6 +1091,9 @@ type ImportPreview {
   rolloverSample: [User!]!
   rows(outcome: ImportOutcome, skip: Int, take: Int): [ImportRow!]!
   rowsCount(outcome: ImportOutcome): Int!
+  "E-books: PDF and EPUB files of the ZIP that no row names (the first 200)."
+  unlistedFiles: [String!]!
+  unlistedCount: Int!
 }
 
 type ImportRow {
@@ -1097,6 +1129,10 @@ type ImportBookRow {
   copies: Int
   "The book this row matched."
   bookId: ID
+  "E-books: the file's path in the ZIP, once found."
+  file: String
+  "E-books: what readers see the file as, e.g. Volume 2."
+  label: String
 }
 
 type ImportMessage {
@@ -1122,6 +1158,8 @@ type ImportReportRow {
   isbn: String
   "The book's authors, as the row names them."
   authors: String
+  "E-books: the file's path in the ZIP."
+  file: String
   code: String
   text: String
   "What the reason names: another row's line, someone's name."
@@ -1161,8 +1199,14 @@ extend type Query {
 extend type Mutation {
   "Reads another sheet, or takes the headings from another row (found as on upload when left out). Corrections are lost."
   chooseImportSheet(id: ID!, sheet: Int!, headerRow: Int): ImportJob!
-  "Which field each column fills (null: left out), and the import's options (options for members, bookOptions for books)."
-  mapImportColumns(id: ID!, mapping: [String]!, options: MemberImportOptionsInput, bookOptions: BookImportOptionsInput): ImportJob!
+  "Which field each column fills (null: left out), and the import's options (options for members, bookOptions for books, ebookOptions for e-books)."
+  mapImportColumns(
+    id: ID!
+    mapping: [String]!
+    options: MemberImportOptionsInput
+    bookOptions: BookImportOptionsInput
+    ebookOptions: EbookImportOptionsInput
+  ): ImportJob!
   "Corrects cells of a row, or leaves the row out (or back in)."
   editImportRow(id: ID!, index: Int!, cells: [ImportCellInput!], excluded: Boolean): ImportJob!
   "Runs the import in the background (or carries on one that stopped)."

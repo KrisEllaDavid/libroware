@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery } from "@apollo/client";
+import { useApolloClient, useMutation, useQuery } from "@apollo/client";
 import { useTranslation } from "react-i18next";
 import Modal from "../Modal";
 import Pagination from "../common/Pagination";
@@ -19,6 +19,7 @@ import {
   type BookCopiesMode,
   type BookImportOptions,
   type BookRowsAre,
+  type EbookImportOptions,
   type ImportField,
   type ImportJob,
   type ImportOutcome,
@@ -51,7 +52,9 @@ import {
   TR,
   cn,
 } from "../ui";
-import { fieldLabel, messageText, OUTCOME_TONE } from "./importText";
+import { downloadImportFile, replaceImportList, LIST_TYPES, MAX_LIST_BYTES } from "../../utils/importFiles";
+import { formatBytes } from "../settings/StorageCard";
+import { fieldLabel, fileLanguage, messageText, OUTCOME_TONE } from "./importText";
 
 const PAGE_SIZE = 25;
 type Filter = "ALL" | ImportOutcome;
@@ -90,6 +93,13 @@ const asBookInput = (o: BookImportOptions | null): BookImportOptions => ({
   rowsAre: o?.rowsAre ?? "TITLES",
   copies: o?.copies ?? "TOTAL",
 });
+const asEbookInput = (o: EbookImportOptions | null): EbookImportOptions => ({
+  access: o?.access ?? "ONLINE",
+  watermark: o?.watermark ?? true,
+});
+
+/** The file's name without its folders. */
+const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 /**
  * A list being prepared: which columns fill which fields, the import's
@@ -100,10 +110,12 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
 
-  const books = job.kind === "BOOKS";
+  const { kind } = job;
+  const members = kind === "MEMBERS";
   const [mapping, setMapping] = useState<(ImportField | null)[]>(() => job.columns.map((c) => c.field));
   const [options, setOptions] = useState<MemberImportOptions>(() => asInput(job.options));
   const [bookOptions, setBookOptions] = useState<BookImportOptions>(() => asBookInput(job.bookOptions));
+  const [ebookOptions, setEbookOptions] = useState<EbookImportOptions>(() => asEbookInput(job.ebookOptions));
   // The rule as typed; options.passwordPattern is the last one that was valid.
   const [pattern, setPattern] = useState(job.options?.passwordPattern ?? "");
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -117,6 +129,7 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
     nextMapping: (ImportField | null)[],
     nextOptions: MemberImportOptions = options,
     nextBookOptions: BookImportOptions = bookOptions,
+    nextEbookOptions: EbookImportOptions = ebookOptions,
   ) => {
     setSaveError(null);
     try {
@@ -124,8 +137,9 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
         variables: {
           id: job.id,
           mapping: nextMapping,
-          options: books ? null : nextOptions,
-          bookOptions: books ? nextBookOptions : null,
+          options: members ? nextOptions : null,
+          bookOptions: kind === "BOOKS" ? nextBookOptions : null,
+          ebookOptions: kind === "EBOOKS" ? nextEbookOptions : null,
         },
       });
     } catch (err) {
@@ -152,15 +166,21 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
     void save(mapping, options, next);
   };
 
+  const changeEbookOptions = (change: Partial<EbookImportOptions>) => {
+    const next = { ...ebookOptions, ...change };
+    setEbookOptions(next);
+    void save(mapping, options, bookOptions, next);
+  };
+
   // A rule is saved once typing pauses, and only when it can be read.
-  const problem = !books && options.passwordMode === "PATTERN" ? patternProblem(pattern) : null;
+  const problem = members && options.passwordMode === "PATTERN" ? patternProblem(pattern) : null;
   const firstRender = useRef(true);
   useEffect(() => {
     if (firstRender.current) {
       firstRender.current = false;
       return;
     }
-    if (books || options.passwordMode !== "PATTERN" || patternProblem(pattern) || pattern.trim() === options.passwordPattern) return;
+    if (!members || options.passwordMode !== "PATTERN" || patternProblem(pattern) || pattern.trim() === options.passwordPattern) return;
     const timer = setTimeout(() => changeOptions({ passwordPattern: pattern.trim() }), 450);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -193,16 +213,22 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
   };
 
   const has = (field: ImportField) => mapping.includes(field);
-  const rollover = !books && options.rollover;
+  const rollover = members && options.rollover;
   // What a list cannot do without (blocks the start), and what it should have (a warning).
-  const missing = books ? (!has("ISBN") ? "missingIsbn" : null) : !has("FULL_NAME") && !has("LAST_NAME") ? "missingName" : null;
-  const lacking = books ? (!has("TITLE") ? "missingTitle" : null) : !has("MATRICULE") && !has("EMAIL") ? "missingSignIn" : null;
+  const missing = {
+    MEMBERS: !has("FULL_NAME") && !has("LAST_NAME") ? "missingName" : null,
+    BOOKS: !has("ISBN") ? "missingIsbn" : null,
+    EBOOKS: !has("FILE") ? "missingFile" : !has("ISBN") ? "missingIsbn" : null,
+  }[kind];
+  const lacking = members ? (!has("MATRICULE") && !has("EMAIL") ? "missingSignIn" : null) : !has("TITLE") ? "missingTitle" : null;
   const toDo = preview ? preview.create + preview.update : 0;
   const canStart = !!preview && !saving && !problem && !missing && (toDo > 0 || rollover);
 
   return (
     <div className="space-y-6">
-      <SourceCard job={job} />
+      {job.archive && <ArchiveCard job={job} />}
+      {/* A list made from the files has no title rows or other sheets to choose from. */}
+      {(!job.archive || job.archive.list) && <SourceCard job={job} />}
 
       {/* ── Columns ── */}
       <Card>
@@ -256,7 +282,9 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
       </Card>
 
       {/* ── Options ── */}
-      {books ? (
+      {kind === "EBOOKS" ? (
+        <EbookOptionsCard options={ebookOptions} onChange={changeEbookOptions} />
+      ) : kind === "BOOKS" ? (
         <BookOptionsCard options={bookOptions} onChange={changeBookOptions} />
       ) : (
         <OptionsCard
@@ -296,6 +324,11 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
             }))}
           />
         </div>
+        {preview && preview.unlistedCount > 0 && (
+          <div className="border-b border-gray-200 px-5 py-4 dark:border-gray-800 sm:px-6">
+            <UnlistedFiles names={preview.unlistedFiles} count={preview.unlistedCount} />
+          </div>
+        )}
         {error && !preview ? (
           <ErrorState compact title={t("imports.check.failed")} message={error.message} onRetry={() => refetch()} />
         ) : !preview ? (
@@ -317,7 +350,7 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
             {preview ? (
               <>
                 <p className="font-medium text-gray-900 dark:text-white">
-                  {t("imports.start.summary", { create: preview.create, update: preview.update })}
+                  {t(kind === "EBOOKS" ? "imports.start.summaryEbooks" : "imports.start.summary", { create: preview.create, update: preview.update })}
                 </p>
                 {(preview.error > 0 || rollover) && (
                   <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -640,6 +673,155 @@ const BookOptionsCard: React.FC<{
   );
 };
 
+/** An e-books import's options: what readers may do with the books it adds. */
+const EbookOptionsCard: React.FC<{
+  options: EbookImportOptions;
+  onChange: (change: Partial<EbookImportOptions>) => void;
+}> = ({ options, onChange }) => {
+  const { t } = useTranslation();
+  return (
+    <Card>
+      <CardHeader title={t("imports.options.title")} description={t("imports.ebookOptions.hint")} />
+      <div className="space-y-6 px-5 py-5 sm:px-6 sm:py-6">
+        <div className="space-y-3">
+          <p className="text-sm font-medium text-gray-800 dark:text-gray-200">{t("imports.ebookOptions.access")}</p>
+          <Segmented<EbookImportOptions["access"]>
+            value={options.access}
+            onChange={(access) => onChange({ access })}
+            options={[
+              { value: "ONLINE", label: t("imports.ebookOptions.ONLINE") },
+              { value: "DOWNLOAD", label: t("imports.ebookOptions.DOWNLOAD") },
+            ]}
+          />
+        </div>
+        <div className="border-t border-gray-100 pt-5 dark:border-gray-800">
+          <Checkbox
+            checked={options.watermark}
+            onChange={(e) => onChange({ watermark: e.target.checked })}
+            label={t("imports.ebookOptions.watermark")}
+            description={t("imports.ebookOptions.watermarkHint")}
+          />
+        </div>
+      </div>
+    </Card>
+  );
+};
+
+/** The ZIP of an e-books import and its list: download the list to complete it, or send another. */
+const ArchiveCard: React.FC<{ job: ImportJob }> = ({ job }) => {
+  const { t, i18n } = useTranslation();
+  const { addToast } = useToast();
+  const client = useApolloClient();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<"xlsx" | "csv" | "replace" | null>(null);
+  const archive = job.archive!;
+
+  const download = async (format: "xlsx" | "csv") => {
+    setBusy(format);
+    try {
+      await downloadImportFile(job.id, "list", format, fileLanguage(i18n.language));
+    } catch (err) {
+      addToast((err as Error).message, "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const replace = async (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > MAX_LIST_BYTES) return addToast(t("imports.upload.tooBig"), "error");
+    setBusy("replace");
+    try {
+      await replaceImportList(job.id, file);
+      // Headings, columns and rows all change: the screen reads them again.
+      await client.refetchQueries({ include: ["ImportJob", "ImportPreview"] });
+      addToast(t("imports.archive.replaced", { name: file.name }), "success");
+    } catch (err) {
+      addToast((err as Error).message, "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader title={t("imports.archive.title")} description={t("imports.archive.hint")} />
+      <div className="space-y-4 px-5 py-5 sm:px-6 sm:py-6">
+        <dl className="grid gap-3 text-sm sm:grid-cols-2">
+          <div className="min-w-0 rounded-lg border border-gray-200 px-3.5 py-3 dark:border-gray-800">
+            <dt className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">{t("imports.upload.zip")}</dt>
+            <dd className="mt-0.5 truncate font-medium text-gray-900 dark:text-white" title={archive.name}>
+              {archive.name}
+            </dd>
+            <dd className="text-xs text-gray-500 dark:text-gray-400">
+              {archive.size == null
+                ? t("imports.archive.gone")
+                : [t("imports.archive.files", { count: archive.files }), formatBytes(archive.size, i18n.language)].join(" · ")}
+            </dd>
+          </div>
+          <div className="min-w-0 rounded-lg border border-gray-200 px-3.5 py-3 dark:border-gray-800">
+            <dt className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">{t("imports.upload.list")}</dt>
+            <dd className="mt-0.5 truncate font-medium text-gray-900 dark:text-white" title={archive.list ?? undefined}>
+              {archive.list ?? t("imports.archive.made")}
+            </dd>
+            <dd className="text-xs text-gray-500 dark:text-gray-400">{t("imports.rowsInList", { count: job.rowCount })}</dd>
+          </div>
+        </dl>
+        {!archive.list && <p className="text-sm text-gray-600 dark:text-gray-300">{t("imports.archive.madeHint")}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" icon="download" loading={busy === "xlsx"} disabled={!!busy} onClick={() => void download("xlsx")}>
+            {t("imports.archive.downloadXlsx")}
+          </Button>
+          <Button variant="secondary" size="sm" icon="download" loading={busy === "csv"} disabled={!!busy} onClick={() => void download("csv")}>
+            {t("imports.archive.downloadCsv")}
+          </Button>
+          <Button variant="secondary" size="sm" icon="upload" loading={busy === "replace"} disabled={!!busy} onClick={() => inputRef.current?.click()}>
+            {t("imports.archive.replace")}
+          </Button>
+          <input
+            ref={inputRef}
+            type="file"
+            accept={LIST_TYPES}
+            hidden
+            onChange={(e) => {
+              void replace(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </div>
+      </div>
+    </Card>
+  );
+};
+
+/** Files of the ZIP that no row names: nothing will become of them. */
+const UnlistedFiles: React.FC<{ names: string[]; count: number }> = ({ names, count }) => {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const shown = open ? names : names.slice(0, 5);
+  return (
+    <Alert tone="warning" title={t("imports.unlisted.title", { count })}>
+      <p>{t("imports.unlisted.text")}</p>
+      <ul className="mt-2 space-y-0.5 font-mono text-xs">
+        {shown.map((name) => (
+          <li key={name} className="break-all">
+            {name}
+          </li>
+        ))}
+      </ul>
+      {(names.length > 5 || count > names.length) && (
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          className="mt-2 text-xs font-medium text-amber-800 underline-offset-2 hover:underline dark:text-amber-200"
+        >
+          {open ? t("imports.unlisted.less") : t("imports.unlisted.more", { count: count - 5 })}
+        </button>
+      )}
+    </Alert>
+  );
+};
+
 // ── Rows ─────────────────────────────────────────────────────────────────────
 
 const SEVERITY_ICON = { ERROR: "alert", WARNING: "warning", INFO: "info" } as const;
@@ -682,17 +864,24 @@ const PreviewRows: React.FC<{ job: ImportJob; rows: ImportRow[] }> = ({ job, row
     }
   };
 
-  const books = job.kind === "BOOKS";
+  const books = job.kind !== "MEMBERS";
+  const says = (row: ImportRow, code: string) => row.messages.some((m) => m.code === code);
   const outcomeLabel = (row: ImportRow) => {
     if (row.outcome === "UPDATE" && row.changes.length === 0) return t("imports.outcome.REACTIVATE");
-    if (row.outcome === "UNCHANGED" && row.messages.some((m) => m.code === "COPY_OF_LINE")) return t("imports.outcome.COPY");
+    if (row.outcome === "UNCHANGED" && says(row, "COPY_OF_LINE")) return t("imports.outcome.COPY");
+    if (row.outcome === "UNCHANGED" && says(row, "FILE_ALREADY_THERE")) return t("imports.outcome.ALREADY_THERE");
+    if (row.outcome === "CREATE" && says(row, "VOLUME_OF_LINE")) return t("imports.outcome.VOLUME");
     return t(`imports.outcome.${row.outcome}`);
   };
   /** Who or what the row is, and the line under it. */
-  const who = (row: ImportRow): [string, string] =>
-    row.book
-      ? [row.book.title, [row.book.isbn, row.book.authors.join(", ")].filter(Boolean).join(" · ")]
-      : [`${row.lastName ?? ""} ${row.firstName ?? ""}`.trim(), [row.matricule, row.email].filter(Boolean).join(" · ")];
+  const who = (row: ImportRow): [string, string] => {
+    if (!row.book) return [`${row.lastName ?? ""} ${row.firstName ?? ""}`.trim(), [row.matricule, row.email].filter(Boolean).join(" · ")];
+    if (job.kind === "EBOOKS") {
+      const file = row.book.file ? baseName(row.book.file) : row.cells[job.columns.find((c) => c.field === "FILE")?.index ?? -1];
+      return [row.book.title, [row.book.isbn, [file, row.book.label].filter(Boolean).join(", ")].filter(Boolean).join(" · ")];
+    }
+    return [row.book.title, [row.book.isbn, row.book.authors.join(", ")].filter(Boolean).join(" · ")];
+  };
 
   return (
     <>
@@ -721,7 +910,9 @@ const PreviewRows: React.FC<{ job: ImportJob; rows: ImportRow[] }> = ({ job, row
                   </TD>
                   <TD className="max-w-[16rem]">
                     <p className="break-words font-medium text-gray-900 dark:text-white">{name || "—"}</p>
-                    <p className="truncate text-xs tabular-nums text-gray-500 dark:text-gray-400">{under || "—"}</p>
+                    <p className="truncate text-xs tabular-nums text-gray-500 dark:text-gray-400" title={row.book?.file ?? undefined}>
+                      {under || "—"}
+                    </p>
                     <p className="mt-0.5 font-mono text-[0.6875rem] text-gray-400 sm:hidden">{t("imports.check.lineN", { line: row.line })}</p>
                     {row.messages.length > 0 && (
                       <div className="mt-1.5 md:hidden">

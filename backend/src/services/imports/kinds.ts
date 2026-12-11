@@ -6,6 +6,7 @@
 
 import type { ImportKind } from "@prisma/client";
 import { DEFAULT_BOOK_OPTIONS, isBookField, looksLikeBookHeading, suggestBookMapping } from "./books.js";
+import { DEFAULT_EBOOK_OPTIONS, isEbookField, looksLikeEbookHeading, suggestEbookMapping } from "./ebooks.js";
 import { DEFAULT_OPTIONS, isMemberField, looksLikeHeading, suggestMapping } from "./members.js";
 
 export interface KindRules {
@@ -31,5 +32,12 @@ export const KINDS: Record<ImportKind, KindRules> = {
     suggestMapping: suggestBookMapping,
     defaultOptions: DEFAULT_BOOK_OPTIONS,
     noun: "books",
+  },
+  EBOOKS: {
+    isField: isEbookField,
+    looksLikeHeading: looksLikeEbookHeading,
+    suggestMapping: suggestEbookMapping,
+    defaultOptions: DEFAULT_EBOOK_OPTIONS,
+    noun: "e-books",
   },
 };

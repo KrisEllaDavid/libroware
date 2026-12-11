@@ -6,7 +6,7 @@ import type { MemberCategory } from "../types";
  * (utils/importFiles.ts); everything else is here.
  */
 
-export type ImportKind = "MEMBERS" | "BOOKS";
+export type ImportKind = "MEMBERS" | "BOOKS" | "EBOOKS";
 export type ImportStatus = "DRAFT" | "RUNNING" | "DONE" | "FAILED";
 export type ImportOutcome = "CREATE" | "UPDATE" | "UNCHANGED" | "ERROR" | "EXCLUDED";
 export type ImportResult = "CREATED" | "UPDATED" | "UNCHANGED" | "EXCLUDED" | "FAILED";
@@ -46,10 +46,28 @@ export const BOOK_FIELDS = [
   "DESCRIPTION",
 ] as const;
 export type BookField = (typeof BOOK_FIELDS)[number];
-export type ImportField = MemberField | BookField;
+
+/** The fields a column of an e-books list (beside a ZIP) can fill. */
+export const EBOOK_FIELDS = [
+  "FILE",
+  "ISBN",
+  "TITLE",
+  "SUBTITLE",
+  "AUTHORS",
+  "CATEGORIES",
+  "PUBLISHED",
+  "DESCRIPTION",
+  "LABEL",
+] as const;
+export type EbookField = (typeof EBOOK_FIELDS)[number];
+export type ImportField = MemberField | BookField | EbookField;
 
 /** The fields of each kind of list, in the order they are offered. */
-export const FIELDS_OF: Record<ImportKind, readonly ImportField[]> = { MEMBERS: MEMBER_FIELDS, BOOKS: BOOK_FIELDS };
+export const FIELDS_OF: Record<ImportKind, readonly ImportField[]> = {
+  MEMBERS: MEMBER_FIELDS,
+  BOOKS: BOOK_FIELDS,
+  EBOOKS: EBOOK_FIELDS,
+};
 
 /** The parts a password rule can use. */
 export const PASSWORD_PARTS = ["MATRICULE", "LASTNAME", "FIRSTNAME", "INITIALS", "BIRTHYEAR", "YEAR", "RANDOM4"] as const;
@@ -77,6 +95,22 @@ export type BookCopiesMode = "TOTAL" | "ADD";
 export interface BookImportOptions {
   rowsAre: BookRowsAre;
   copies: BookCopiesMode;
+}
+
+/** For books that get their first e-book file from the import. */
+export interface EbookImportOptions {
+  access: "ONLINE" | "DOWNLOAD";
+  watermark: boolean;
+}
+
+/** An e-books import's ZIP: kept on the server until the import has run. */
+export interface ImportArchive {
+  name: string;
+  /** Null once the ZIP is no longer on the server. */
+  size: number | null;
+  files: number | null;
+  /** The list's name; null when it was made from the files. */
+  list: string | null;
 }
 
 export interface ImportSummary {
@@ -113,6 +147,9 @@ export interface ImportJob extends ImportSummary {
   options: MemberImportOptions | null;
   /** Books imports only. */
   bookOptions: BookImportOptions | null;
+  /** E-books imports only. */
+  ebookOptions: EbookImportOptions | null;
+  archive: ImportArchive | null;
 }
 
 export interface ImportMessage {
@@ -149,6 +186,9 @@ export interface ImportBookRow {
   /** The copies the book will have. */
   copies: number | null;
   bookId: string | null;
+  /** E-books: the file's path in the ZIP, once found. */
+  file: string | null;
+  label: string | null;
 }
 
 export interface ImportPreview {
@@ -163,6 +203,9 @@ export interface ImportPreview {
   rolloverSample: { id: string; firstName: string; lastName: string; matricule: string | null }[];
   rows: ImportRow[];
   rowsCount: number;
+  /** E-books: files of the ZIP no row names (the first 200). */
+  unlistedFiles: string[];
+  unlistedCount: number;
 }
 
 export interface ImportReportRow {
@@ -177,6 +220,8 @@ export interface ImportReportRow {
   bookId: string | null;
   isbn: string | null;
   authors: string | null;
+  /** E-books: the file's path in the ZIP. */
+  file: string | null;
   code: string | null;
   text: string | null;
   value: string | null;
@@ -230,6 +275,8 @@ const JOB = gql`
     columns { index letter heading field samples }
     options { category passwordMode passwordPattern rollover }
     bookOptions { rowsAre copies }
+    ebookOptions { access watermark }
+    archive { name size files list }
   }
   ${SUMMARY}
 `;
@@ -271,11 +318,13 @@ export const IMPORT_PREVIEW = gql`
         email
         category
         memberId
-        book { title isbn authors categories copies bookId }
+        book { title isbn authors categories copies bookId file label }
         changes
         messages { field severity code text value }
       }
       rowsCount(outcome: $outcome)
+      unlistedFiles
+      unlistedCount
     }
   }
 `;
@@ -293,6 +342,7 @@ export const IMPORT_REPORT = gql`
       bookId
       isbn
       authors
+      file
       code
       text
       value
@@ -330,12 +380,14 @@ export const MAP_IMPORT_COLUMNS = gql`
     $mapping: [String]!
     $options: MemberImportOptionsInput
     $bookOptions: BookImportOptionsInput
+    $ebookOptions: EbookImportOptionsInput
   ) {
-    mapImportColumns(id: $id, mapping: $mapping, options: $options, bookOptions: $bookOptions) {
+    mapImportColumns(id: $id, mapping: $mapping, options: $options, bookOptions: $bookOptions, ebookOptions: $ebookOptions) {
       id
       columns { index letter heading field samples }
       options { category passwordMode passwordPattern rollover }
       bookOptions { rowsAre copies }
+      ebookOptions { access watermark }
     }
   }
 `;

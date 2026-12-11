@@ -161,6 +161,7 @@ const created = {
   importColumns: null,
   authorsBefore: null,
   categoriesBefore: null,
+  removeEbookImports: null,
 };
 
 /** A small PDF with `pages` pages; `locked` marks it encrypted, as a publisher's would be. */
@@ -176,9 +177,9 @@ async function makePdf(pages, locked = false) {
  * A small EPUB 3: a contents page and two chapters, one under a percent-encoded
  * accented name, and a picture. `encryption` lists a chapter as encrypted with
  * that algorithm; `fixed` makes it a fixed-layout book; `container: false`
- * leaves out META-INF/container.xml.
+ * leaves out META-INF/container.xml; `isbn` and `creator` go in its metadata.
  */
-async function makeEpub({ encryption, fixed = false, container = true } = {}) {
+async function makeEpub({ encryption, fixed = false, container = true, isbn, creator } = {}) {
   const chapter = (title) =>
     strToU8(
       `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>${title}</title></head>` +
@@ -189,7 +190,8 @@ async function makeEpub({ encryption, fixed = false, container = true } = {}) {
     mimetype: [strToU8("application/epub+zip"), { level: 0 }],
     "OEBPS/content.opf": strToU8(
       `<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">` +
-        `<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">smoke-${stamp}</dc:identifier><dc:title>Smoke</dc:title><dc:language>fr</dc:language>` +
+        `<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">${isbn ? `urn:isbn:${isbn}` : `smoke-${stamp}`}</dc:identifier><dc:title>Smoke</dc:title><dc:language>fr</dc:language>` +
+        (creator ? `<dc:creator>${creator}</dc:creator><dc:date>1954</dc:date>` : "") +
         (fixed ? `<meta property="rendition:layout">pre-paginated</meta>` : "") +
         `</metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>` +
         `<item id="c1" href="Text/chap%C3%A9-1.xhtml" media-type="application/xhtml+xml"/>` +
@@ -1963,7 +1965,8 @@ async function main() {
 
     const newIsbn = isbn13(`978${body(4)}`);
     const hyphened = `${newIsbn.slice(0, 3)}-${newIsbn.slice(3, 4)}-${newIsbn.slice(4, 7)}-${newIsbn.slice(7, 12)}-${newIsbn[12]}`;
-    const zeroLed = isbn10(`0${body(5).slice(1)}`);
+    // Written in the sheet as a number: one leading zero, and no X check digit.
+    const zeroLed = [..."123456789"].map((d) => isbn10(`0${d}${body(5).slice(2)}`)).find((isbn) => !isbn.endsWith("X"));
     const noYearIsbn = isbn13(`979${body(6)}`);
     const offIsbn = (() => {
       const right = isbn13(`978${body(7)}`);
@@ -2107,6 +2110,222 @@ async function main() {
         shelvedAfter?.quantity === 5 && shelvedAfter.available === 5,
       JSON.stringify({ arrivalsPlan, freshAfter, shelvedAfter }),
     );
+
+    // ── E-books in bulk: a ZIP of PDF and EPUB files, and a list ───────────
+    {
+      const tomes = isbn13(`978${body(8)}`);
+      const essay = isbn13(`978${body(9)}`);
+      const locked = isbn13(`979${body(8)}`);
+      const absent = isbn13(`979${body(9)}`);
+      const unlisted = isbn13(`979${body(5)}`);
+      const ebookImports = [];
+      created.removeEbookImports = async () => {
+        const books = await prisma.book.findMany({
+          where: { isbn: { in: [tomes, essay, locked, absent, unlisted, shelved10] } },
+          select: { id: true, ebooks: { select: { id: true } } },
+        });
+        for (const book of books) {
+          for (const file of book.ebooks) await gql(`mutation R($id: ID!) { removeEbookFile(id: $id) { id } }`, { id: file.id }, admin.token);
+        }
+        created.books.push(...books.map((b) => b.id));
+        for (const id of ebookImports) await gql(`mutation D($id: ID!) { deleteImport(id: $id) }`, { id }, admin.token);
+      };
+      const zip = Buffer.from(
+        zipSync({
+          "Romans/Tome 1.pdf": await makePdf(3),
+          "Romans/Tome 2.pdf": await makePdf(2),
+          "Shelved.pdf": await makePdf(4),
+          "Essais/Nations nègres.epub": await makeEpub({ isbn: essay, creator: "DIOP Cheikh Anta" }),
+          "Verrouillé.pdf": await makePdf(1, true),
+          [`Extra/${unlisted}.pdf`]: await makePdf(1),
+          "__MACOSX/Romans/._Tome 1.pdf": strToU8("resource fork"),
+          "Lisez-moi.txt": strToU8("Les livres numériques du CDI."),
+        }),
+      );
+      const ebookList = (rows) => {
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), "Liste");
+        return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+      };
+      const list = ebookList([
+        ["Fichier", "ISBN", "Titre", "Auteur", "Année", "Tome"],
+        ["tome 1", tomes, `Smoke Tomes ${stamp}`, "SOW FALL Aminata", "1979", "Tome 1"],
+        ["Romans\\Tome 2.pdf", tomes, "", "", "", "Tome 2"],
+        ["Shelved.pdf", shelved13, "", "", "", ""],
+        ["Nations nègres.epub", essay, `Smoke Nations ${stamp}`, "Cheikh Anta Diop", "1954", ""],
+        ["Verrouillé.pdf", locked, `Smoke Locked ${stamp}`, "", "2020", ""],
+        ["absent.pdf", absent, `Smoke Absent ${stamp}`, "", "2020", ""],
+        ["Shelved.pdf", "", "", "", "", ""],
+        ["Lisez-moi.txt", "", "", "", "", ""],
+      ]);
+      const uploadEbooks = async ({ archive = zip, list: sent, lang = "en", token = admin.token, name = "cdi.zip" } = {}) => {
+        const form = new FormData();
+        form.append("lang", lang);
+        form.append("archive", new Blob([archive]), name);
+        if (sent) form.append("list", new Blob([sent.bytes]), sent.name);
+        const res = await fetch(`${IMPORTS}/ebooks`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+        const r = await res.json().catch(() => ({}));
+        if (r.id) {
+          created.imports.push(r.id);
+          ebookImports.push(r.id);
+        }
+        return { status: res.status, ...r };
+      };
+      const EBOOK_JOB = `id kind status rowCount created updated skipped failed options { category } ebookOptions { access watermark }
+        archive { name size files list } columns { field }`;
+      const getEbookImport = (id) => gql(`query J($id: ID!) { importJob(id: $id) { ${EBOOK_JOB} } }`, { id }, admin.token);
+      const previewEbooks = async (id) =>
+        (
+          await gql(
+            `query P($id: ID!) { importPreview(id: $id) { create update unchanged error unlistedFiles unlistedCount
+              rows { index line outcome changes book { title isbn authors bookId file label } messages { severity code value } } } }`,
+            { id },
+            admin.token,
+          )
+        ).data?.importPreview;
+      const room = async (size) => (await fetchImportFile(`ebooks/room?size=${size}`)).json();
+      const replaceList = async (id, bytes, name) => {
+        const form = new FormData();
+        form.append("file", new Blob([bytes]), name);
+        return (await fetch(`${IMPORTS}/${id}/list`, { method: "POST", headers: { Authorization: `Bearer ${admin.token}` }, body: form })).status;
+      };
+
+      const libZip = await uploadEbooks({ list: { bytes: list, name: "liste.xlsx" }, token: lib.token });
+      const notZip = await uploadEbooks({ archive: list, name: "liste.zip" });
+      const fits = await room(10_000_000);
+      const tooBig = await room(5 * 1024 ** 3);
+      check(
+        "only an admin sends e-books; a ZIP is checked for room and for PDF or EPUB files before it is kept",
+        libZip.status === 403 && notZip.status === 422 && fits.enough === true && tooBig.enough === false && !!tooBig.error,
+        JSON.stringify({ libZip, notZip, fits, tooBig }),
+      );
+
+      const up = await uploadEbooks({ list: { bytes: list, name: "liste.xlsx" } });
+      const job = (await getEbookImport(up.id)).data?.importJob;
+      check(
+        "a ZIP and its list are kept together, the list's columns matched to e-book fields",
+        up.status === 201 &&
+          job?.kind === "EBOOKS" && job.rowCount === 8 && job.options === null &&
+          job.ebookOptions?.access === "ONLINE" && job.ebookOptions.watermark === true &&
+          job.archive?.name === "cdi.zip" && job.archive.files === 6 && job.archive.list === "liste.xlsx" && job.archive.size === zip.length &&
+          JSON.stringify(job.columns.map((c) => c.field)) === JSON.stringify(["FILE", "ISBN", "TITLE", "AUTHORS", "PUBLISHED", "LABEL"]),
+        JSON.stringify({ up, job }),
+      );
+
+      const plan = await previewEbooks(up.id);
+      const row = (line) => plan?.rows.find((r) => r.line === line);
+      const says = (r, severity, c, value) => !!r?.messages.some((m) => m.severity === severity && m.code === c && (value === undefined || m.value === value));
+      check(
+        "each row finds its file however the name is written; rows with one ISBN are volumes of one book",
+        plan?.create === 4 && plan.update === 1 && plan.error === 3 &&
+          row(2)?.outcome === "CREATE" && row(2).book.file === "Romans/Tome 1.pdf" && row(2).changes.length === 0 &&
+          JSON.stringify(row(2).book.authors) === JSON.stringify(["Aminata Sow Fall"]) &&
+          row(3)?.outcome === "CREATE" && row(3).book.file === "Romans/Tome 2.pdf" && row(3).book.label === "Tome 2" &&
+          says(row(3), "INFO", "VOLUME_OF_LINE", "2") &&
+          row(4)?.outcome === "UPDATE" && row(4).book.bookId === shelved.id && JSON.stringify(row(4).changes) === JSON.stringify(["FILE"]) &&
+          says(row(4), "INFO", "BECOMES_BOTH") &&
+          row(5)?.outcome === "CREATE" && row(5).book.file === "Essais/Nations nègres.epub" &&
+          says(row(7), "ERROR", "FILE_NOT_FOUND", "absent.pdf") &&
+          says(row(8), "ERROR", "FILE_IN_OTHER_ROW", "4") &&
+          says(row(9), "ERROR", "FILE_NOT_EBOOK", "Lisez-moi.txt") &&
+          plan.unlistedCount === 1 && JSON.stringify(plan.unlistedFiles) === JSON.stringify([`Extra/${unlisted}.pdf`]),
+        JSON.stringify(plan),
+      );
+
+      const mapping = job.columns.map((c) => c.field);
+      const noOptions = await gql(
+        `mutation M($id: ID!, $m: [String]!) { mapImportColumns(id: $id, mapping: $m) { id } }`,
+        { id: up.id, m: mapping },
+        admin.token,
+      );
+      await gql(
+        `mutation M($id: ID!, $m: [String]!, $e: EbookImportOptionsInput) { mapImportColumns(id: $id, mapping: $m, ebookOptions: $e) { id } }`,
+        { id: up.id, m: mapping, e: { access: "DOWNLOAD", watermark: false } },
+        admin.token,
+      );
+      const start = await gql(`mutation S($id: ID!) { startImport(id: $id) { status } }`, { id: up.id }, admin.token);
+      let done = null;
+      for (let i = 0; i < 150; i++) {
+        done = (await getEbookImport(up.id)).data?.importJob;
+        if (done?.status !== "RUNNING") break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      const report = (
+        await gql(`query R($id: ID!) { importReport(id: $id, take: 50) { line result bookId isbn file code } }`, { id: up.id }, admin.token)
+      ).data?.importReport;
+      const withFiles = (isbn) =>
+        prisma.book.findUnique({ where: { isbn }, include: { authors: true, ebooks: { orderBy: { createdAt: "asc" }, include: { file: true } } } });
+      const volumes = await withFiles(tomes);
+      const essayBook = await withFiles(essay);
+      const printed = await prisma.book.findUnique({ where: { id: shelved.id }, include: { ebooks: true } });
+      check(
+        "the run stores each file with its book: new books are e-books, a printed one becomes both",
+        !!code(noOptions) && start.data?.startImport.status === "RUNNING" &&
+          done?.status === "DONE" && done.created === 3 && done.updated === 1 && done.failed === 4 && done.skipped === 0 &&
+          report?.find((r) => r.line === 3)?.result === "CREATED" &&
+          volumes?.format === "DIGITAL" && volumes.quantity === 0 && volumes.ebookAccess === "DOWNLOAD" && volumes.watermark === false &&
+          volumes.pageCount === 3 && volumes.ebooks.map((e) => e.label).join() === "Tome 1,Tome 2" &&
+          volumes.ebooks.every((e) => e.format === "PDF" && e.file.size > 0) &&
+          volumes.authors.map((a) => a.name).join() === "Aminata Sow Fall" &&
+          essayBook?.ebooks[0]?.format === "EPUB" && essayBook.ebooks[0].fileName === "Nations nègres.epub" &&
+          printed?.format === "BOTH" && printed.quantity === 5 && printed.pageCount === 150 && printed.ebooks.length === 1 &&
+          printed.ebookAccess === "DOWNLOAD",
+        JSON.stringify({ noOptions: message(noOptions), start, done, report, volumes, essayBook, printed }),
+      );
+
+      const csv = await (await fetchImportFile(`${up.id}/report?format=csv&lang=fr`)).text();
+      check(
+        "a locked PDF is not imported, the report names each row's file, and the ZIP goes once the run is over",
+        report?.find((r) => r.line === 6)?.code === "FILE_PROTECTED" &&
+          (await prisma.book.findUnique({ where: { isbn: locked } })) === null &&
+          csv.includes("Ligne;Titre;ISBN;Fichier;Résultat;Détails") && csv.includes(`${tomes};Romans/Tome 2.pdf;Ajouté`) &&
+          done?.archive?.size === null && done.archive.files === null,
+        JSON.stringify({ csv, archive: done?.archive }),
+      );
+
+      const again = await uploadEbooks({ list: { bytes: list, name: "liste.xlsx" } });
+      const againPlan = await previewEbooks(again.id);
+      const againRow = (line) => againPlan?.rows.find((r) => r.line === line);
+      const replaceDone = await replaceList(up.id, list, "liste.xlsx");
+      const replaceOther = await replaceList(booksUp.id, list, "liste.xlsx");
+      await gql(`mutation D($id: ID!) { deleteImport(id: $id) }`, { id: again.id }, admin.token);
+      check(
+        "the same ZIP again finds the files already there; a list cannot be swapped once a run started",
+        againPlan?.update === 0 && againPlan.create === 1 &&
+          [2, 3, 4, 5].every((line) => againRow(line)?.outcome === "UNCHANGED") &&
+          says(againRow(2), "INFO", "FILE_ALREADY_THERE") && says(againRow(4), "INFO", "FILE_ALREADY_THERE") &&
+          replaceDone === 409 && replaceOther === 400,
+        JSON.stringify({ againPlan, replaceDone, replaceOther }),
+      );
+
+      // A ZIP alone: the list is made from the files, to complete and send back.
+      const alone = await uploadEbooks({ lang: "fr" });
+      const made = (await getEbookImport(alone.id)).data?.importJob;
+      const madePlan = await previewEbooks(alone.id);
+      const madeCsv = await (await fetchImportFile(`${alone.id}/list?format=csv&lang=fr`)).text();
+      const byFile = (name) => madePlan?.rows.find((r) => r.book.file === name);
+      check(
+        "a ZIP alone gets a list made from its files: an EPUB's own metadata, an ISBN in a file name",
+        alone.status === 201 && made?.archive?.list === null && made.rowCount === 6 &&
+          JSON.stringify(made.columns.map((c) => c.field)) === JSON.stringify(["FILE", "ISBN", "TITLE", "AUTHORS", "PUBLISHED", "CATEGORIES", "DESCRIPTION"]) &&
+          byFile("Essais/Nations nègres.epub")?.book.isbn === essay &&
+          JSON.stringify(byFile("Essais/Nations nègres.epub").book.authors) === JSON.stringify(["Cheikh Anta Diop"]) &&
+          byFile(`Extra/${unlisted}.pdf`)?.book.isbn === unlisted &&
+          madeCsv.includes("Fichier;ISBN;Titre;Auteurs;Année;Catégories;Description") &&
+          madeCsv.indexOf("Romans/Tome 1.pdf") < madeCsv.indexOf("Romans/Tome 2.pdf"),
+        JSON.stringify({ made, madePlan, madeCsv }),
+      );
+
+      const swapped = await replaceList(alone.id, Buffer.from(`Fichier;ISBN\r\n${unlisted}.pdf;${unlisted}\r\n`, "latin1"), "petite.csv");
+      const swappedJob = (await getEbookImport(alone.id)).data?.importJob;
+      const swappedPlan = await previewEbooks(alone.id);
+      check(
+        "another list replaces the made one, and the files it leaves out are counted",
+        swapped === 200 && swappedJob?.archive?.list === "petite.csv" && swappedJob.rowCount === 1 &&
+          swappedPlan?.rows[0]?.book.file === `Extra/${unlisted}.pdf` && swappedPlan.unlistedCount === 5,
+        JSON.stringify({ swapped, swappedJob, swappedPlan }),
+      );
+    }
   }
 }
 
@@ -2118,7 +2337,9 @@ async function cleanup() {
   created.imageServer?.close();
   // The import centre: its jobs, the headings it learnt, the students its
   // rollover switched off, and the members it added (found by matricule, in
-  // case a run stopped before the check could note them).
+  // case a run stopped before the check could note them). E-book files and
+  // ZIPs go through the API, which deletes their bytes too.
+  if (created.removeEbookImports) await created.removeEbookImports();
   if (created.imports.length) await prisma.importJob.deleteMany({ where: { id: { in: created.imports } } });
   if (created.rollover) await prisma.user.updateMany({ where: { id: { in: created.rollover } }, data: { inactiveAt: null } });
   if (created.importColumns) {

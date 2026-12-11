@@ -1089,7 +1089,7 @@
   "imports": {
     "eyebrow": "Members and catalogue",
     "title": "Import",
-    "subtitle": "Add or update many members or books at once from a spreadsheet: a class list, a year's enrolment, the library's stock list.",
+    "subtitle": "Add or update many members, books or e-books at once: a class list, a year's enrolment, the library's stock list, a ZIP of PDF and EPUB files.",
     "back": "All imports",
     "loadFailed": "This import could not be loaded",
     "notFound": "This import no longer exists",
@@ -1109,7 +1109,24 @@
       "tooBig": "The file is larger than 10 MB. Split the list into several files.",
       "failed": "The list could not be read",
       "kind": "What the list holds",
-      "needsBooks": "Each book needs an ISBN; a new book also needs a title and a year of publication. Title rows above the headings are fine."
+      "needsBooks": "Each book needs an ISBN; a new book also needs a title and a year of publication. Title rows above the headings are fine.",
+      "hintEbooks": "A ZIP of PDF and EPUB files, up to 4 GB, and the list that says which book each file is: an Excel, OpenDocument or CSV file, beside the ZIP or inside it.",
+      "zip": "ZIP of e-books",
+      "zipNone": "No ZIP chosen yet",
+      "list": "List",
+      "listNone": "None: the one in the ZIP, or one made from the files",
+      "dropEbooks": "Drop the ZIP here, with its list if it is not inside, or",
+      "chooseZip": "Choose the ZIP",
+      "chooseOther": "Choose a list or another ZIP",
+      "send": "Upload",
+      "remove": "Remove {{name}}",
+      "needsEbooks": "The list gives each book's file and ISBN; a new book also needs a title and a year. Rows with the same ISBN are volumes of one book. Without a list, one is made from the files for you to complete.",
+      "oneZip": "Choose one ZIP at a time.",
+      "oneList": "Choose one list at a time.",
+      "zipTooBig": "The ZIP is larger than 4 GB. Split it into several.",
+      "noRoom": "The server does not have room for this ZIP.",
+      "readingZip": "Reading the ZIP and its list…",
+      "readingFiles": "Reading the ZIP and the books in it…"
     },
     "list": {
       "title": "Earlier imports",
@@ -1160,7 +1177,8 @@
       "fieldFor": "What column {{column}} holds",
       "leaveOut": "Leave out",
       "missingIsbn": "Choose the column with ISBNs: books are matched on them, so the same list can be imported again.",
-      "missingTitle": "Choose the column with titles: books new to the catalogue need one."
+      "missingTitle": "Choose the column with titles: books new to the catalogue need one.",
+      "missingFile": "Choose the column with the file names: each row says which file of the ZIP it is."
     },
     "fields": {
       "FULL_NAME": "Full name (surname and first names)",
@@ -1186,7 +1204,9 @@
       "PUBLISHED": "Year of publication",
       "PAGES": "Pages",
       "COPIES": "Copies",
-      "DESCRIPTION": "Description"
+      "DESCRIPTION": "Description",
+      "FILE": "File",
+      "LABEL": "Volume"
     },
     "options": {
       "title": "Options",
@@ -1282,7 +1302,9 @@
       "ERROR": "Cannot import",
       "EXCLUDED": "Left out",
       "REACTIVATE": "To switch back on",
-      "COPY": "Another copy"
+      "COPY": "Another copy",
+      "VOLUME": "Another volume",
+      "ALREADY_THERE": "Already there"
     },
     "edit": {
       "title": "Correct line {{line}}",
@@ -1297,7 +1319,8 @@
       "rollover_one": "1 student switched off",
       "rollover_other": "{{count}} students switched off",
       "checking": "Checking the rows…",
-      "button": "Start the import"
+      "button": "Start the import",
+      "summaryEbooks": "{{create}} to add with a new book, {{update}} to add to books already there"
     },
     "running": {
       "title": "Importing…",
@@ -1432,11 +1455,28 @@
       "NEW_AUTHORS": "New authors in the catalogue: {{value}}.",
       "NEW_CATEGORIES": "New categories in the catalogue: {{value}}.",
       "BOOK_TAKEN_MEANWHILE": "A book with this ISBN was added while the import ran.",
-      "BOOK_CHANGED_MEANWHILE": "The book changed while the import ran (copies lent, or the book deleted): not updated."
+      "BOOK_CHANGED_MEANWHILE": "The book changed while the import ran (copies lent, or the book deleted): not updated.",
+      "FILE_MISSING": "No file named: give the name of the book's file in the ZIP.",
+      "FILE_NOT_FOUND": "The ZIP has no file named {{value}}.",
+      "FILE_AMBIGUOUS": "Several files of the ZIP have this name ({{value}}): give its folder too.",
+      "FILE_NOT_EBOOK": "Not a PDF or EPUB file.",
+      "FILE_LOCKED": "This file is protected with a password in the ZIP.",
+      "FILE_COMPRESSION": "This file is compressed in a way that cannot be read. Make the ZIP with Windows, or with 7-Zip's Deflate.",
+      "FILE_TOO_LARGE": "This file is larger than 200 MB.",
+      "FILE_DAMAGED": "This file is damaged in the ZIP.",
+      "FILE_IN_OTHER_ROW": "Line {{value}} names this file too.",
+      "FILE_PROTECTED": "This book is locked (a password, or the publisher's DRM): it cannot be read in the app. Import a copy without a lock.",
+      "FILE_UNREADABLE": "This book cannot be read: the file may be damaged.",
+      "FILE_ALREADY_THERE": "The book already has this file.",
+      "TOO_MANY_FILES": "A book can have {{value}} e-book files at most.",
+      "VOLUME_OF_LINE": "Another file of the book on line {{value}}.",
+      "BOOK_OF_ERROR": "The row that describes this book (line {{value}}) cannot be imported.",
+      "BECOMES_BOTH": "The printed book becomes print and e-book."
     },
     "kind": {
       "MEMBERS": "Members",
-      "BOOKS": "Books"
+      "BOOKS": "Books",
+      "EBOOKS": "E-books"
     },
     "bookOptions": {
       "rowsAre": "Each row of the list is",
@@ -1454,6 +1494,34 @@
         "ADD": "Copies just received: they are added to those the library already has."
       },
       "neverRemoved": "An empty cell changes nothing, and authors and categories are added, never taken away."
+    },
+    "ebookOptions": {
+      "hint": "For books that get their first e-book from this list. Books that already have one keep their own.",
+      "access": "Readers may",
+      "ONLINE": "Read it in the app only",
+      "DOWNLOAD": "Read it in the app or download it",
+      "watermark": "Mark each copy with the reader's name",
+      "watermarkHint": "Every page (PDF) or chapter (EPUB) carries the reader's name and ID, which discourages passing copies around."
+    },
+    "archive": {
+      "title": "ZIP and list",
+      "hint": "The ZIP stays on the server until the import has run.",
+      "files_one": "1 PDF or EPUB file",
+      "files_other": "{{count}} PDF and EPUB files",
+      "gone": "No longer on the server",
+      "made": "Made from the files",
+      "madeHint": "This list was made from the files: titles, authors and ISBNs read from the EPUBs, ISBNs found in file names. Complete it here row by row, or download it, fill it in a spreadsheet and send it back.",
+      "downloadXlsx": "List as Excel",
+      "downloadCsv": "List as CSV",
+      "replace": "Send another list",
+      "replaced": "{{name}} is now this import's list."
+    },
+    "unlisted": {
+      "title_one": "1 file of the ZIP is not in the list",
+      "title_other": "{{count}} files of the ZIP are not in the list",
+      "text": "They will not be imported. Add them to the list if they should be.",
+      "more": "Show {{count}} more",
+      "less": "Show fewer"
     }
   },
   "lang": {

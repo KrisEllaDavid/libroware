@@ -1089,7 +1089,7 @@
   "imports": {
     "eyebrow": "Membres et catalogue",
     "title": "Importer",
-    "subtitle": "Ajoutez ou mettez à jour de nombreux membres ou livres d'un coup à partir d'un tableur : une liste de classe, les inscrits de l'année, l'inventaire de la bibliothèque.",
+    "subtitle": "Ajoutez ou mettez à jour de nombreux membres, livres ou livres numériques d'un coup : une liste de classe, les inscrits de l'année, l'inventaire de la bibliothèque, un ZIP de fichiers PDF et EPUB.",
     "back": "Tous les imports",
     "loadFailed": "Impossible de charger cet import",
     "notFound": "Cet import n'existe plus",
@@ -1109,7 +1109,24 @@
       "tooBig": "Le fichier dépasse 10 Mo. Découpez la liste en plusieurs fichiers.",
       "failed": "La liste n'a pas pu être lue",
       "kind": "Ce que contient la liste",
-      "needsBooks": "Chaque livre a besoin d'un ISBN ; un nouveau livre a aussi besoin d'un titre et d'une année de publication. Les lignes de titre au-dessus des en-têtes ne gênent pas."
+      "needsBooks": "Chaque livre a besoin d'un ISBN ; un nouveau livre a aussi besoin d'un titre et d'une année de publication. Les lignes de titre au-dessus des en-têtes ne gênent pas.",
+      "hintEbooks": "Un ZIP de fichiers PDF et EPUB, jusqu'à 4 Go, et la liste qui dit quel livre est chaque fichier : un fichier Excel, OpenDocument ou CSV, à côté du ZIP ou dedans.",
+      "zip": "ZIP des livres numériques",
+      "zipNone": "Aucun ZIP choisi",
+      "list": "Liste",
+      "listNone": "Aucune : celle du ZIP, ou une liste faite à partir des fichiers",
+      "dropEbooks": "Déposez le ZIP ici, avec sa liste si elle n'est pas dedans, ou",
+      "chooseZip": "Choisir le ZIP",
+      "chooseOther": "Choisir une liste ou un autre ZIP",
+      "send": "Envoyer",
+      "remove": "Retirer {{name}}",
+      "needsEbooks": "La liste donne le fichier et l'ISBN de chaque livre ; un nouveau livre a aussi besoin d'un titre et d'une année. Les lignes avec le même ISBN sont les volumes d'un même livre. Sans liste, une liste est faite à partir des fichiers, à compléter.",
+      "oneZip": "Choisissez un seul ZIP à la fois.",
+      "oneList": "Choisissez une seule liste à la fois.",
+      "zipTooBig": "Le ZIP dépasse 4 Go. Découpez-le en plusieurs.",
+      "noRoom": "Le serveur n'a pas la place pour ce ZIP.",
+      "readingZip": "Lecture du ZIP et de sa liste…",
+      "readingFiles": "Lecture du ZIP et des livres qu'il contient…"
     },
     "list": {
       "title": "Imports précédents",
@@ -1160,7 +1177,8 @@
       "fieldFor": "Contenu de la colonne {{column}}",
       "leaveOut": "Ignorer",
       "missingIsbn": "Choisissez la colonne des ISBN : les livres sont reconnus par leur ISBN, ce qui permet d'importer à nouveau la même liste.",
-      "missingTitle": "Choisissez la colonne des titres : les livres nouveaux au catalogue en ont besoin."
+      "missingTitle": "Choisissez la colonne des titres : les livres nouveaux au catalogue en ont besoin.",
+      "missingFile": "Choisissez la colonne des noms de fichiers : chaque ligne dit quel fichier du ZIP elle est."
     },
     "fields": {
       "FULL_NAME": "Nom complet (nom et prénoms)",
@@ -1186,7 +1204,9 @@
       "PUBLISHED": "Année de publication",
       "PAGES": "Pages",
       "COPIES": "Exemplaires",
-      "DESCRIPTION": "Description"
+      "DESCRIPTION": "Description",
+      "FILE": "Fichier",
+      "LABEL": "Volume"
     },
     "options": {
       "title": "Options",
@@ -1282,7 +1302,9 @@
       "ERROR": "Impossible",
       "EXCLUDED": "Écartée",
       "REACTIVATE": "À réactiver",
-      "COPY": "Autre exemplaire"
+      "COPY": "Autre exemplaire",
+      "VOLUME": "Autre volume",
+      "ALREADY_THERE": "Déjà là"
     },
     "edit": {
       "title": "Corriger la ligne {{line}}",
@@ -1297,7 +1319,8 @@
       "rollover_one": "1 étudiant désactivé",
       "rollover_other": "{{count}} étudiants désactivés",
       "checking": "Vérification des lignes…",
-      "button": "Lancer l'import"
+      "button": "Lancer l'import",
+      "summaryEbooks": "{{create}} à ajouter avec un nouveau livre, {{update}} à ajouter à des livres déjà là"
     },
     "running": {
       "title": "Import en cours…",
@@ -1432,11 +1455,28 @@
       "NEW_AUTHORS": "Nouveaux auteurs au catalogue : {{value}}.",
       "NEW_CATEGORIES": "Nouvelles catégories au catalogue : {{value}}.",
       "BOOK_TAKEN_MEANWHILE": "Un livre avec cet ISBN a été ajouté pendant l'import.",
-      "BOOK_CHANGED_MEANWHILE": "Le livre a changé pendant l'import (exemplaires prêtés, ou livre supprimé) : il n'a pas été mis à jour."
+      "BOOK_CHANGED_MEANWHILE": "Le livre a changé pendant l'import (exemplaires prêtés, ou livre supprimé) : il n'a pas été mis à jour.",
+      "FILE_MISSING": "Pas de fichier indiqué : donnez le nom du fichier du livre dans le ZIP.",
+      "FILE_NOT_FOUND": "Le ZIP n'a pas de fichier nommé {{value}}.",
+      "FILE_AMBIGUOUS": "Plusieurs fichiers du ZIP portent ce nom ({{value}}) : indiquez aussi son dossier.",
+      "FILE_NOT_EBOOK": "Ce n'est pas un fichier PDF ou EPUB.",
+      "FILE_LOCKED": "Ce fichier est protégé par un mot de passe dans le ZIP.",
+      "FILE_COMPRESSION": "Ce fichier est compressé d'une façon qui ne peut pas être lue. Refaites le ZIP avec Windows, ou avec 7-Zip en Deflate.",
+      "FILE_TOO_LARGE": "Ce fichier dépasse 200 Mo.",
+      "FILE_DAMAGED": "Ce fichier est endommagé dans le ZIP.",
+      "FILE_IN_OTHER_ROW": "La ligne {{value}} indique aussi ce fichier.",
+      "FILE_PROTECTED": "Ce livre est verrouillé (mot de passe ou DRM de l'éditeur) : il ne peut pas être lu dans l'application. Importez une copie sans verrou.",
+      "FILE_UNREADABLE": "Ce livre ne peut pas être lu : le fichier est peut-être endommagé.",
+      "FILE_ALREADY_THERE": "Le livre a déjà ce fichier.",
+      "TOO_MANY_FILES": "Un livre peut avoir {{value}} fichiers numériques au plus.",
+      "VOLUME_OF_LINE": "Autre fichier du livre de la ligne {{value}}.",
+      "BOOK_OF_ERROR": "La ligne qui décrit ce livre (ligne {{value}}) ne peut pas être importée.",
+      "BECOMES_BOTH": "Le livre imprimé devient papier + numérique."
     },
     "kind": {
       "MEMBERS": "Membres",
-      "BOOKS": "Livres"
+      "BOOKS": "Livres",
+      "EBOOKS": "Livres numériques"
     },
     "bookOptions": {
       "rowsAre": "Chaque ligne de la liste est",
@@ -1454,6 +1494,34 @@
         "ADD": "Des exemplaires qui viennent d'arriver : ils s'ajoutent à ceux que la bibliothèque possède déjà."
       },
       "neverRemoved": "Une case vide ne change rien, et les auteurs et catégories sont ajoutés, jamais retirés."
+    },
+    "ebookOptions": {
+      "hint": "Pour les livres qui reçoivent leur premier fichier numérique de cette liste. Ceux qui en ont déjà un gardent leurs réglages.",
+      "access": "Les lecteurs peuvent",
+      "ONLINE": "Le lire dans l'application uniquement",
+      "DOWNLOAD": "Le lire dans l'application ou le télécharger",
+      "watermark": "Marquer chaque copie au nom du lecteur",
+      "watermarkHint": "Chaque page (PDF) ou chapitre (EPUB) porte le nom et le matricule du lecteur, ce qui décourage la circulation des copies."
+    },
+    "archive": {
+      "title": "ZIP et liste",
+      "hint": "Le ZIP reste sur le serveur jusqu'à ce que l'import ait eu lieu.",
+      "files_one": "1 fichier PDF ou EPUB",
+      "files_other": "{{count}} fichiers PDF et EPUB",
+      "gone": "N'est plus sur le serveur",
+      "made": "Faite à partir des fichiers",
+      "madeHint": "Cette liste a été faite à partir des fichiers : titres, auteurs et ISBN lus dans les EPUB, ISBN trouvés dans les noms de fichiers. Complétez-la ici ligne par ligne, ou téléchargez-la, remplissez-la dans un tableur et renvoyez-la.",
+      "downloadXlsx": "Liste en Excel",
+      "downloadCsv": "Liste en CSV",
+      "replace": "Envoyer une autre liste",
+      "replaced": "{{name}} est maintenant la liste de cet import."
+    },
+    "unlisted": {
+      "title_one": "{{count}} fichier du ZIP n'est pas dans la liste",
+      "title_other": "{{count}} fichiers du ZIP ne sont pas dans la liste",
+      "text": "Ils ne seront pas importés. Ajoutez-les à la liste s'ils doivent l'être.",
+      "more": "Voir les {{count}} autres",
+      "less": "En voir moins"
     }
   },
   "lang": {

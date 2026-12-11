@@ -5,8 +5,11 @@
  * (services/imports/routes.ts).
  */
 
+import { stat } from "node:fs/promises";
 import type { ImportJob, Prisma } from "@prisma/client";
+import { archivePath, archiveSize, removeArchive } from "../../services/imports/archive.js";
 import { type BooksPlan, planBooks, readBookOptions } from "../../services/imports/books.js";
+import { type EbooksPlan, planEbooks, readEbookOptions } from "../../services/imports/ebooks.js";
 import { KINDS } from "../../services/imports/kinds.js";
 import {
   checkPattern,
@@ -18,8 +21,19 @@ import {
 } from "../../services/imports/members.js";
 import { columnLetter, guessHeaderRow, normaliseHeading, readList, table, UnreadableList } from "../../services/imports/read.js";
 import { columnMemory, usableCredentials } from "../../services/imports/routes.js";
-import { bookPlanInput, claimImport, launchImport, planInput, type ReportEntry, releaseImport } from "../../services/imports/run.js";
+import {
+  ArchiveMissing,
+  archiveEntries,
+  bookPlanInput,
+  claimImport,
+  ebookPlanInput,
+  launchImport,
+  planInput,
+  type ReportEntry,
+  releaseImport,
+} from "../../services/imports/run.js";
 import { openCredentials } from "../../services/imports/secrets.js";
+import { isEbookName } from "../../services/imports/zip.js";
 import { type Ctx, requireAdmin, userError } from "../context.js";
 
 const ADMINS_ONLY = "Only admins can import lists";
@@ -67,13 +81,43 @@ async function topOf(ctx: Ctx, job: JobParent): Promise<{ rows: string[][]; line
   return topRowsCache;
 }
 
-type PreviewParent = { job: ImportJob } & ({ kind: "MEMBERS"; plan: MembersPlan } | { kind: "BOOKS"; plan: BooksPlan });
+type PreviewParent = { job: ImportJob } & (
+  | { kind: "MEMBERS"; plan: MembersPlan }
+  | { kind: "BOOKS"; plan: BooksPlan }
+  | { kind: "EBOOKS"; plan: EbooksPlan }
+);
+
+/** The files of an e-books import's ZIP, or what to tell the admin when it is gone. */
+async function filesOf(job: ImportJob) {
+  try {
+    return await archiveEntries(job.id);
+  } catch (err) {
+    if (err instanceof ArchiveMissing) throw userError(err.message);
+    throw err;
+  }
+}
 
 /** What the rows of an import will do: the dry run. */
 async function planOf(ctx: Ctx, job: ImportJob): Promise<PreviewParent> {
+  if (job.kind === "EBOOKS") return { job, kind: "EBOOKS", plan: await planEbooks(ctx.prisma, ebookPlanInput(job, await filesOf(job))) };
   return job.kind === "BOOKS"
     ? { job, kind: "BOOKS", plan: await planBooks(ctx.prisma, bookPlanInput(job)) }
     : { job, kind: "MEMBERS", plan: await planMembers(ctx.prisma, planInput(job)) };
+}
+
+/** How many e-books a ZIP holds (null once it is gone), kept while the ZIP is unchanged: the job is asked for often. */
+const fileCounts = new Map<string, { mtime: number; files: number }>();
+async function ebookCount(jobId: string): Promise<number | null> {
+  const info = await stat(archivePath(jobId)).catch(() => null);
+  if (!info) {
+    fileCounts.delete(jobId);
+    return null;
+  }
+  const known = fileCounts.get(jobId);
+  if (known?.mtime === info.mtimeMs) return known.files;
+  const files = (await archiveEntries(jobId).catch(() => [])).filter((e) => isEbookName(e.name)).length;
+  fileCounts.set(jobId, { mtime: info.mtimeMs, files });
+  return files;
 }
 
 const rowsWith = <R extends { outcome: Outcome }>(rows: R[], outcome?: Outcome | null) =>
@@ -198,11 +242,13 @@ export const importResolvers = {
         mapping,
         options,
         bookOptions,
+        ebookOptions,
       }: {
         id: string;
         mapping: (string | null)[];
         options?: { category: string; passwordMode: string; passwordPattern: string; rollover: boolean } | null;
         bookOptions?: { rowsAre: string; copies: string } | null;
+        ebookOptions?: { access: string; watermark: boolean } | null;
       },
       ctx: Ctx,
     ) => {
@@ -222,7 +268,10 @@ export const importResolvers = {
       });
 
       let next: object;
-      if (job.kind === "BOOKS") {
+      if (job.kind === "EBOOKS") {
+        if (!ebookOptions) throw userError("Give the options of an e-books import");
+        next = readEbookOptions(ebookOptions);
+      } else if (job.kind === "BOOKS") {
         if (!bookOptions) throw userError("Give the options of a books import");
         next = readBookOptions(bookOptions);
       } else {
@@ -301,6 +350,9 @@ export const importResolvers = {
       if (rollover && !confirmRollover) {
         throw userError("Confirm that the students missing from this list are switched off");
       }
+      if (job.kind === "EBOOKS" && (await archiveSize(job.id)) === null) {
+        throw userError("The ZIP of this import is no longer on the server. Delete this import and upload the ZIP again.");
+      }
       if (job.status === "DRAFT") {
         const { plan } = await planOf(ctx, job);
         if (plan.counts.CREATE + plan.counts.UPDATE === 0 && !rollover) {
@@ -337,10 +389,11 @@ export const importResolvers = {
 
     deleteImport: async (_: unknown, { id }: { id: string }, ctx: Ctx) => {
       requireAdmin(ctx, ADMINS_ONLY);
-      const job = await ctx.prisma.importJob.findUnique({ where: { id }, select: { status: true } });
+      const job = await ctx.prisma.importJob.findUnique({ where: { id }, select: { status: true, kind: true } });
       if (!job) throw userError("Import not found");
       if (job.status === "RUNNING") throw userError("This import is running. Delete it once it has finished");
       await ctx.prisma.importJob.delete({ where: { id } });
+      if (job.kind === "EBOOKS") await removeArchive(id);
       return true;
     },
   },
@@ -368,11 +421,21 @@ export const importResolvers = {
     rowCount: (job: JobParent) => job.total ?? 0,
     excludedCount: (job: JobParent) => job.excluded?.length ?? 0,
     options: (job: JobParent) => {
-      if (job.kind === "BOOKS") return null;
+      if (job.kind !== "MEMBERS") return null;
       const { rolloverConfirmed: _, ...options } = readOptions(job.options);
       return options;
     },
     bookOptions: (job: JobParent) => (job.kind === "BOOKS" ? readBookOptions(job.options) : null),
+    ebookOptions: (job: JobParent) => (job.kind === "EBOOKS" ? readEbookOptions(job.options) : null),
+    archive: async (job: JobParent) => {
+      if (job.kind !== "EBOOKS") return null;
+      return {
+        name: job.fileName ?? "",
+        size: await archiveSize(job.id),
+        files: await ebookCount(job.id),
+        list: job.listName ?? null,
+      };
+    },
     hasCredentials: (job: JobParent) =>
       job.credentials !== undefined ? !!job.credentials : !!job.hasCredentialsKnown,
     createdBy: (job: JobParent, _: unknown, ctx: Ctx) =>
@@ -402,6 +465,16 @@ export const importResolvers = {
       const to = from + Math.min(Math.max(take ?? 50, 1), 200);
       const cells = job.rows as string[][];
       const where = (index: number) => ({ line: job.lines[index] ?? index + 1, cells: cells[index] ?? [] });
+      if (parent.kind === "EBOOKS") {
+        return rowsWith(parent.plan.rows, outcome)
+          .slice(from, to)
+          .map(({ write: _, title, isbn, authors, categories, bookId, file, label, ...r }) => ({
+            ...r,
+            ...where(r.index),
+            memberId: null,
+            book: { title, isbn, authors, categories, copies: null, bookId, file, label },
+          }));
+      }
       if (parent.kind === "BOOKS") {
         return rowsWith(parent.plan.rows, outcome)
           .slice(from, to)
@@ -418,5 +491,7 @@ export const importResolvers = {
     },
     rowsCount: (parent: PreviewParent, { outcome }: { outcome?: Outcome | null }) =>
       rowsWith<{ outcome: Outcome }>(parent.plan.rows, outcome).length,
+    unlistedFiles: (parent: PreviewParent) => (parent.kind === "EBOOKS" ? parent.plan.unlisted.slice(0, 200) : []),
+    unlistedCount: (parent: PreviewParent) => (parent.kind === "EBOOKS" ? parent.plan.unlisted.length : 0),
   },
 };

@@ -49,8 +49,8 @@ const ImportOutcome: React.FC<{ job: ImportJob; onDeleted: () => void }> = ({ jo
   const { addToast } = useToast();
   const day = useDay(true);
   const lang = fileLanguage(i18n.language);
-  const books = job.kind === "BOOKS";
-  const rollover = !books && !!job.options?.rollover;
+  const members = job.kind === "MEMBERS";
+  const rollover = members && !!job.options?.rollover;
 
   const [startImport, { loading: resuming }] = useMutation(START_IMPORT);
   const [confirmingResume, setConfirmingResume] = useState(false);
@@ -126,7 +126,7 @@ const ImportOutcome: React.FC<{ job: ImportJob; onDeleted: () => void }> = ({ jo
       )}
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <StatCard label={t("imports.done.created")} value={job.created} icon={books ? "plus" : "userPlus"} tone="brand" />
+        <StatCard label={t("imports.done.created")} value={job.created} icon={members ? "userPlus" : "plus"} tone="brand" />
         <StatCard label={t("imports.done.updated")} value={job.updated} icon="refresh" tone="info" />
         <StatCard label={t("imports.done.skipped")} value={job.skipped} icon="check" tone="neutral" />
         <StatCard label={t("imports.done.failed")} value={job.failed} icon="alert" tone={job.failed ? "danger" : "neutral"} />
@@ -137,7 +137,7 @@ const ImportOutcome: React.FC<{ job: ImportJob; onDeleted: () => void }> = ({ jo
         </Alert>
       )}
 
-      {!books && (job.hasCredentials || job.created > 0) && <FirstPasswords job={job} onDownload={(format) => download("credentials", format)} />}
+      {members && (job.hasCredentials || job.created > 0) && <FirstPasswords job={job} onDownload={(format) => download("credentials", format)} />}
 
       <Report job={job} onDownload={(format) => download("report", format)} />
 
@@ -259,7 +259,17 @@ const Report: React.FC<{ job: ImportJob; onDownload: (format: "xlsx" | "csv") =>
   const totals: Record<Filter, number> = { ALL: job.processed, CREATED: job.created, UPDATED: job.updated, FAILED: job.failed };
   // A column of reasons only when some row on the page has one.
   const withDetails = !!rows?.some((r) => r.code);
-  const books = job.kind === "BOOKS";
+  const books = job.kind !== "MEMBERS";
+  /** The line under a row's name: who they are, or which book (and for e-books, which file). */
+  const under = (row: ImportReportRow) =>
+    (job.kind === "EBOOKS"
+      ? [row.isbn, row.file?.slice(row.file.lastIndexOf("/") + 1)]
+      : books
+        ? [row.isbn, row.authors]
+        : [row.matricule, row.email]
+    )
+      .filter(Boolean)
+      .join(" · ") || "—";
 
   return (
     <Card>
@@ -318,8 +328,8 @@ const Report: React.FC<{ job: ImportJob; onDownload: (format: "xlsx" | "csv") =>
                       </TD>
                       <TD className="max-w-[16rem]">
                         <p className="break-words font-medium text-gray-900 dark:text-white">{row.name || "—"}</p>
-                        <p className="truncate text-xs tabular-nums text-gray-500 dark:text-gray-400">
-                          {(books ? [row.isbn, row.authors] : [row.matricule, row.email]).filter(Boolean).join(" · ") || "—"}
+                        <p className="truncate text-xs tabular-nums text-gray-500 dark:text-gray-400" title={row.file ?? undefined}>
+                          {under(row)}
                         </p>
                         <p className="mt-0.5 font-mono text-[0.6875rem] text-gray-400 sm:hidden">{t("imports.check.lineN", { line: row.line })}</p>
                         {details && <p className="mt-1 text-xs text-red-600 dark:text-red-400 md:hidden">{details}</p>}

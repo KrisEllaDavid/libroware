@@ -416,6 +416,53 @@ Progress:
       (migration `books_import`): stock lists rarely give one, and the book form no longer
       requires it. Books without an ISBN cannot be imported. PDF member lists, e-books in
       bulk and exports are next.
+- [x] Import centre: e-books in bulk (2026-12-11). The Import tab's third kind takes a ZIP of
+      PDF and EPUB files, up to 4 GB, with its list beside it or inside it
+      (`POST /api/imports/ebooks`). Without a list, one is made from the files: an EPUB's
+      own title, authors, year, ISBN and description, an ISBN in a file name, else a title
+      from the name. It can be completed row by row, or downloaded (Excel or CSV), filled
+      in a spreadsheet and sent back in its place. Each row names a file, found however
+      the name is written (with or without its folder or extension, a Windows path, other
+      accents or capitals); when several files share a name, the row must give the
+      folder. Books are matched on ISBN, as in the catalogue import, and rows with the same
+      ISBN are volumes of one book, each with its label ("Tome 2"); the first row
+      describes the book. A new book becomes an e-book with the import's options (read in
+      the app only, or download too; each copy marked with the reader's name). A printed
+      book becomes print and e-book, and a book without a page count takes its PDF's.
+      Files the list leaves out are named before the run, a file the book already has is
+      not stored twice (same SHA-256), and a book holds 20 files at most. Problems include
+      a row without a file, a file the ZIP lacks, one named by two rows, a file that is
+      not a PDF or EPUB, encrypted in the ZIP, or over 200 MB. A PDF or EPUB locked by a
+      password or a publisher's DRM is found during the run and reported. The ZIP is read
+      from disk through its directory (ZIP64; names from Windows tools in the old DOS
+      code page), never whole in memory. The API checks for room first (twice the ZIP plus
+      256 MB free). Nginx streams this one upload with a 4.2 GB limit, and the API waits up
+      to two hours for it over slow Wi-Fi. The ZIP is kept under `imports/` in storage
+      until the run is over, the import is discarded, or the six-hourly sweep finds it
+      without a pending import. The report gives each row's file. Migration `ebooks_import`
+      (`EBOOKS` kind, `ImportJob.listName`). E-books without an ISBN cannot be imported,
+      and a list made from the files does not read a PDF's own title or author. PDF
+      member lists and exports are next.
+
+## 6A. Reading in the library without borrowing
+
+Decided 2026-12-11, to be built once section 6 is finished (e-books in bulk, PDF member
+lists, exports) and before section 7. A member who spends two hours reading in the hall
+uses the library as much as one who borrows. Today only loans and e-books read in the app
+are recorded, so this activity is invisible.
+
+- **Who records it.** The member asks the librarian, who finds the book(s) on the shelf.
+  Then either the member (from their phone) or the librarian or admin (at the desk) records
+  the book(s) to be read in the library. Each book can be found by name, by scanning its
+  barcode or QR label, or by typing its ISBN, with as little typing as possible.
+- **Approval.** A member's request waits for the desk, and approving it is the moment the
+  books are handed over. Staff recording it is approved at once.
+- **Everything a loan touches follows.** Copies being read are off the shelf and cannot be
+  lent until they are handed back at the desk. Each reading has a start and an end, so the
+  time spent is known. It appears on the desk (requests waiting, readings in progress), on
+  the member's dashboard and history, and in History beside loans and e-book reading. It
+  also counts in the dashboard's activity summary and in exports and reports, and goes out
+  in live updates. Readings still open at closing time are flagged for the desk.
 
 ## 7. Phase 5: UI rebuild (shadcn, responsive per role)
 

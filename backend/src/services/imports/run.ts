@@ -13,8 +13,14 @@
 
 import { Prisma, type ImportJob } from "@prisma/client";
 import { auditContext, type Db } from "../../db.js";
+import { EPUB_MIME, EpubRejected, inspectEpub, looksLikeZip, NotAnEpub } from "../ebooks/epub.js";
+import { inspectPdf, looksLikePdf, PdfRejected } from "../ebooks/pdf.js";
+import { MAX_EBOOK_BYTES } from "../ebooks/upload.js";
 import { getInstitution } from "../institution.js";
+import { deleteFile, saveFile, sha256 } from "../storage/files.js";
+import { archivePath, removeArchive, sweepArchives } from "./archive.js";
 import { type BookField, type BookPlanInput, isBookField, type Named, planBooks, readBookOptions } from "./books.js";
+import { type EbookField, type EbookWrite, isEbookField, planEbooks, readEbookOptions } from "./ebooks.js";
 import { hashPasswords } from "./hash.js";
 import {
   isMemberField,
@@ -26,6 +32,7 @@ import {
   rolloverWhere,
 } from "./members.js";
 import { type Credential, openCredentials, sealCredentials } from "./secrets.js";
+import { readZipDirectory, readZipEntry, type ZipEntry, ZipProblem } from "./zip.js";
 
 const BATCH = 25;
 const DAY = 86_400_000;
@@ -45,6 +52,8 @@ export interface ReportEntry {
   bookId?: string | null;
   isbn?: string | null;
   authors?: string | null;
+  /** For e-books: the file's path in the ZIP. */
+  file?: string | null;
   /** Why a row failed: the first error, as a code, in English, and the value it names. */
   code?: string;
   text?: string;
@@ -73,6 +82,32 @@ export function bookPlanInput(job: Pick<ImportJob, "rows" | "lines" | "mapping" 
     excluded: job.excluded,
     options: readBookOptions(job.options),
   };
+}
+
+/** The parts of a stored e-books import the plan needs, with its ZIP's files. */
+export function ebookPlanInput(job: Pick<ImportJob, "rows" | "lines" | "mapping" | "excluded" | "options">, entries: ZipEntry[]) {
+  const mapping = (job.mapping as unknown[]).map((f) => (isEbookField(f) ? f : null)) as (EbookField | null)[];
+  return {
+    rows: job.rows as string[][],
+    lines: job.lines,
+    mapping,
+    excluded: job.excluded,
+    options: readEbookOptions(job.options),
+    entries,
+  };
+}
+
+/** The files of an import's ZIP, or a message for the admin when it is gone. */
+export class ArchiveMissing extends Error {}
+export async function archiveEntries(jobId: string): Promise<ZipEntry[]> {
+  try {
+    return await readZipDirectory(archivePath(jobId));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new ArchiveMissing("The ZIP of this import is no longer on the server. Delete this import and upload the ZIP again.");
+    }
+    throw err;
+  }
 }
 
 let running: string | null = null;
@@ -109,11 +144,14 @@ const changed = (err: unknown) => err instanceof Prisma.PrismaClientKnownRequest
 async function runImport(db: Db, jobId: string): Promise<void> {
   try {
     const job = await db.importJob.findUniqueOrThrow({ where: { id: jobId } });
-    const deactivated = job.kind === "BOOKS" ? await runBooks(db, job) : await runMembers(db, job);
+    const deactivated =
+      job.kind === "BOOKS" ? await runBooks(db, job) : job.kind === "EBOOKS" ? await runEbooks(db, job) : await runMembers(db, job);
     await db.importJob.update({
       where: { id: jobId },
       data: { status: "DONE", finishedAt: new Date(), deactivated, error: null },
     });
+    // The books are out of the ZIP: it is not needed any more.
+    if (job.kind === "EBOOKS") await removeArchive(jobId);
   } catch (err) {
     console.error("[imports] run failed:", err);
     await db.importJob
@@ -122,7 +160,10 @@ async function runImport(db: Db, jobId: string): Promise<void> {
         data: {
           status: "FAILED",
           finishedAt: new Date(),
-          error: "The import stopped part-way because of an error on the server. Start it again to carry on.",
+          error:
+            err instanceof ArchiveMissing
+              ? err.message
+              : "The import stopped part-way because of an error on the server. Start it again to carry on.",
         },
       })
       .catch(() => {});
@@ -130,17 +171,11 @@ async function runImport(db: Db, jobId: string): Promise<void> {
 }
 
 /**
- * Books: added, or updated (authors and categories added, copies changed).
- * Authors and categories new to the catalogue are added once, with the
- * first book that names them.
+ * Adds authors and categories the catalogue does not have yet, once each:
+ * gives the connections for a book's names.
  */
-async function runBooks(db: Db, job: ImportJob): Promise<number> {
-  const plan = await planBooks(db, bookPlanInput(job));
-  const report = ((job.report as ReportEntry[] | null) ?? []).slice(0, job.processed);
-  const counts = { created: job.created, updated: job.updated, skipped: job.skipped, failed: job.failed };
+function namesAdder(db: Db) {
   const added = { author: new Map<string, string>(), category: new Map<string, string>() };
-
-  /** The id of an author or category, adding it to the catalogue if it is new. */
   const idOf = async (kind: "author" | "category", named: Named): Promise<string> => {
     if (named.id) return named.id;
     const known = added[kind].get(named.key);
@@ -161,8 +196,20 @@ async function runBooks(db: Db, job: ImportJob): Promise<number> {
     added[kind].set(named.key, id);
     return id;
   };
-  const connect = async (kind: "author" | "category", list: Named[]) =>
+  return async (kind: "author" | "category", list: Named[]) =>
     list.length ? { connect: await Promise.all(list.map(async (n) => ({ id: await idOf(kind, n) }))) } : undefined;
+}
+
+/**
+ * Books: added, or updated (authors and categories added, copies changed).
+ * Authors and categories new to the catalogue are added once, with the
+ * first book that names them.
+ */
+async function runBooks(db: Db, job: ImportJob): Promise<number> {
+  const plan = await planBooks(db, bookPlanInput(job));
+  const report = ((job.report as ReportEntry[] | null) ?? []).slice(0, job.processed);
+  const counts = { created: job.created, updated: job.updated, skipped: job.skipped, failed: job.failed };
+  const connect = namesAdder(db);
 
   for (let start = job.processed; start < plan.rows.length; start += BATCH) {
     const batch = plan.rows.slice(start, start + BATCH);
@@ -243,6 +290,216 @@ async function runBooks(db: Db, job: ImportJob): Promise<number> {
       where: { id: job.id },
       data: { processed: start + batch.length, ...counts, report: report as unknown as Prisma.InputJsonValue },
     });
+  }
+  return 0;
+}
+
+/** A row that cannot be imported, with why: its code and the English. */
+class RowFailed extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly value?: string,
+  ) {
+    super(message);
+  }
+}
+
+const ZIP_FAILURES: Record<string, string> = {
+  LOCKED: "FILE_LOCKED",
+  COMPRESSION: "FILE_COMPRESSION",
+  TOO_LARGE: "FILE_TOO_LARGE",
+};
+
+/** A file of the ZIP, taken out and checked as the e-book upload checks one. */
+async function ebookFrom(zip: string, entry: ZipEntry) {
+  let bytes: Buffer;
+  try {
+    bytes = await readZipEntry(zip, entry, MAX_EBOOK_BYTES);
+  } catch (err) {
+    if (err instanceof ZipProblem) throw new RowFailed(ZIP_FAILURES[err.code] ?? "FILE_DAMAGED", err.message);
+    throw err;
+  }
+  try {
+    if (looksLikePdf(bytes)) {
+      const { pageCount } = await inspectPdf(bytes);
+      return { bytes, format: "PDF" as const, mime: "application/pdf", pageCount };
+    }
+    if (looksLikeZip(bytes)) {
+      await inspectEpub(bytes);
+      return { bytes, format: "EPUB" as const, mime: EPUB_MIME, pageCount: null };
+    }
+  } catch (err) {
+    if (err instanceof PdfRejected || err instanceof EpubRejected) {
+      // Locked (a password, a publisher's DRM), or damaged: the English says which and how.
+      throw new RowFailed(/locked|DRM/i.test(err.message) ? "FILE_PROTECTED" : "FILE_UNREADABLE", err.message);
+    }
+    if (!(err instanceof NotAnEpub)) throw err;
+  }
+  throw new RowFailed("FILE_NOT_EBOOK", "Not a PDF or EPUB file, whatever its name says.");
+}
+
+/**
+ * E-books: each file taken out of the ZIP, checked, stored, and given to its
+ * book, which is added or updated by the first of its rows to get there. A
+ * file the book already has (the same bytes) is not added twice, so a run
+ * cut short and started again adds nothing twice.
+ */
+async function runEbooks(db: Db, job: ImportJob): Promise<number> {
+  const entries = await archiveEntries(job.id);
+  const zip = archivePath(job.id);
+  const plan = await planEbooks(db, ebookPlanInput(job, entries));
+  const byName = new Map(entries.map((e) => [e.name, e]));
+  const options = readEbookOptions(job.options);
+  const report = ((job.report as ReportEntry[] | null) ?? []).slice(0, job.processed);
+  const counts = { created: job.created, updated: job.updated, skipped: job.skipped, failed: job.failed };
+  const connect = namesAdder(db);
+  /** Books added or updated in this run, by ISBN key; those it added. */
+  const done = new Map<string, string>();
+  const added = new Set<string>();
+
+  /** Adds one row's file (and its book's changes, the first time). Returns what it did. */
+  const importRow = async (write: EbookWrite): Promise<{ result: "CREATED" | "UPDATED" | "UNCHANGED"; bookId: string }> => {
+    const { book } = write;
+    let bookId = done.get(book.key) ?? book.bookId;
+    const changesBook = !done.has(book.key);
+
+    let file: Awaited<ReturnType<typeof ebookFrom>> | null = null;
+    if (write.file) {
+      const entry = byName.get(write.file.name);
+      if (!entry) throw new RowFailed("FILE_NOT_FOUND", "There is no file of this name in the ZIP.", write.file.name);
+      file = await ebookFrom(zip, entry);
+      if (bookId) {
+        const same = await db.ebookFile.findFirst({ where: { bookId, file: { sha256: sha256(file.bytes) } }, select: { id: true } });
+        if (same) file = null;
+      }
+    }
+    if (!file && !(changesBook && book.update)) return { result: "UNCHANGED", bookId: bookId! };
+
+    const stored = file ? await saveFile(db, "EBOOK", file.bytes, file.mime) : null;
+    const ebook = file && stored && write.file
+      ? {
+          create: {
+            fileId: stored.id,
+            format: file.format,
+            label: write.file.label,
+            fileName: write.file.name.slice(write.file.name.lastIndexOf("/") + 1).slice(0, 255),
+            pageCount: file.pageCount,
+          },
+        }
+      : undefined;
+    try {
+      if (!bookId && book.create) {
+        const { title, isbn, publishedAt, ...rest } = book.create.data;
+        const created = await db.book.create({
+          data: {
+            ...rest,
+            title: title!,
+            isbn: isbn!,
+            publishedAt: publishedAt!,
+            format: "DIGITAL",
+            quantity: 0,
+            available: 0,
+            ebookAccess: options.access,
+            watermark: options.watermark,
+            ...(file?.pageCount && !rest.pageCount ? { pageCount: file.pageCount } : {}),
+            authors: await connect("author", book.create.authors),
+            categories: await connect("category", book.create.categories),
+            ebooks: ebook,
+          },
+          select: { id: true },
+        });
+        done.set(book.key, created.id);
+        added.add(book.key);
+        return { result: "CREATED", bookId: created.id };
+      }
+
+      const current = await db.book.findFirst({ where: { id: bookId!, deletedAt: null }, select: { format: true, pageCount: true } });
+      if (!current) {
+        throw new RowFailed("BOOK_CHANGED_MEANWHILE", "The book changed while the import ran (copies lent, or the book deleted): not updated.");
+      }
+      const update = changesBook ? book.update : null;
+      await db.book.update({
+        where: { id: bookId!, deletedAt: null },
+        data: {
+          ...update?.data,
+          // A printed book gets its first e-book: readers' rules as the import chose them.
+          ...(file && current.format === "PHYSICAL" ? { format: "BOTH", ebookAccess: options.access, watermark: options.watermark } : {}),
+          ...(file?.pageCount && current.pageCount === null && !update?.data.pageCount ? { pageCount: file.pageCount } : {}),
+          authors: await connect("author", update?.authors ?? []),
+          categories: await connect("category", update?.categories ?? []),
+          ebooks: ebook,
+        },
+        select: { id: true },
+      });
+      done.set(book.key, bookId!);
+      // Another volume of a book this run added is added too, as the check said.
+      return { result: added.has(book.key) ? "CREATED" : "UPDATED", bookId: bookId! };
+    } catch (err) {
+      if (stored) await deleteFile(db, stored.id);
+      throw err;
+    }
+  };
+
+  let saved = Date.now();
+  let since = 0;
+  for (let i = job.processed; i < plan.rows.length; i++) {
+    const row = plan.rows[i]!;
+    const entry: ReportEntry = {
+      index: row.index,
+      result: "UNCHANGED",
+      memberId: null,
+      bookId: row.bookId,
+      name: row.title,
+      matricule: null,
+      email: null,
+      isbn: row.isbn,
+      authors: row.authors.join(", ") || null,
+      file: row.file,
+    };
+    try {
+      if ((row.outcome === "CREATE" || row.outcome === "UPDATE") && row.write) {
+        const { result, bookId } = await importRow(row.write);
+        entry.result = result;
+        entry.bookId = bookId;
+        if (result === "CREATED") counts.created++;
+        else if (result === "UPDATED") counts.updated++;
+        else counts.skipped++;
+      } else if (row.outcome === "ERROR") {
+        const first = row.messages.find((m) => m.severity === "ERROR");
+        Object.assign(entry, { result: "FAILED", code: first?.code, text: first?.text, value: first?.value });
+        counts.failed++;
+      } else {
+        entry.result = row.outcome === "EXCLUDED" ? "EXCLUDED" : "UNCHANGED";
+        counts.skipped++;
+      }
+    } catch (err) {
+      if (err instanceof RowFailed) {
+        Object.assign(entry, { result: "FAILED", code: err.code, text: err.message, ...(err.value !== undefined && { value: err.value }) });
+      } else if (conflict(err)) {
+        Object.assign(entry, { result: "FAILED", code: "BOOK_TAKEN_MEANWHILE", text: "A book with this ISBN was added while the import ran." });
+      } else if (changed(err)) {
+        Object.assign(entry, {
+          result: "FAILED",
+          code: "BOOK_CHANGED_MEANWHILE",
+          text: "The book changed while the import ran (copies lent, or the book deleted): not updated.",
+        });
+      } else {
+        throw err;
+      }
+      counts.failed++;
+    }
+    report.push(entry);
+    // Books can be large: progress is saved every few seconds as well as every batch.
+    since++;
+    if (since >= BATCH || Date.now() - saved > 2_000 || i === plan.rows.length - 1) {
+      await db.importJob.update({
+        where: { id: job.id },
+        data: { processed: i + 1, ...counts, report: report as unknown as Prisma.InputJsonValue },
+      });
+      saved = Date.now();
+      since = 0;
+    }
   }
   return 0;
 }
@@ -363,6 +620,7 @@ export function startImportHousekeeping(db: Db): void {
       where: { credentials: { not: null }, finishedAt: { lt: new Date(Date.now() - (initialPasswordDays + 1) * DAY) } },
       data: { credentials: null },
     });
+    await sweepArchives(db);
   };
   const run = () => void tick().catch((err: unknown) => console.error("[imports] housekeeping failed:", (err as Error).message));
   run();

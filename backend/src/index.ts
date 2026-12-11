@@ -227,6 +227,10 @@ async function main(): Promise<void> {
   const httpServer = app.listen(config.port, "0.0.0.0", () => {
     console.log(`[api] listening on :${config.port} (${config.env}), GraphQL at /graphql`);
   });
+  // Node gives a request 5 minutes to arrive whole. A ZIP of e-books (up to
+  // 4 GB) over a school's Wi-Fi takes longer; slow headers are still cut off
+  // by headersTimeout.
+  httpServer.requestTimeout = 2 * 60 * 60 * 1000;
 
   startScheduler(db);
   startRemoteCopier(db);

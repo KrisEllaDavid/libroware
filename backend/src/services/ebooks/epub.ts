@@ -62,6 +62,8 @@ interface Package {
   opfPath: string;
   /** Spine documents in reading order, as paths inside the ZIP. */
   chapters: { path: string; mediaType: string; fixedLayout: boolean }[];
+  /** The package file as written, for its metadata. */
+  opfText: string;
 }
 
 /** A path inside the book, from an href relative to the package file. */
@@ -197,12 +199,77 @@ function readPackage(bytes: Uint8Array): Package {
     chapters.push({ path: entry, mediaType: item.mediaType, fixedLayout });
   }
   if (chapters.length === 0) throw new EpubRejected("This EPUB has no chapters that can be found in the file. The file may be damaged.");
-  return { opfPath: opfName, chapters };
+  return { opfPath: opfName, chapters, opfText: text(second.files[opfName]) };
 }
 
 /** Opens the book's container and package to check it can be read and stamped, and counts its chapters. */
 export async function inspectEpub(bytes: Buffer): Promise<{ chapters: number }> {
   return oneAtATime(async () => ({ chapters: readPackage(bytes).chapters.length }));
+}
+
+/** What a book says about itself in its package file, as text. */
+export interface EpubDetails {
+  title: string;
+  /** Its authors (creators whose role is not another one, such as illustrator). */
+  authors: string[];
+  /** As written: "1958", "2010-05-12T00:00:00Z". */
+  date: string;
+  /** ISBNs among them, as "urn:isbn:978...", "978-2-07-..." or not at all. */
+  identifiers: string[];
+  subjects: string[];
+  description: string;
+}
+
+/** Metadata is read as text: a parsed number would lose an ISBN's leading zero. */
+const metadataXml = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: "",
+  removeNSPrefix: true,
+  processEntities: false,
+  parseTagValue: false,
+  parseAttributeValue: false,
+  isArray: (name) => ["title", "creator", "date", "identifier", "subject", "description", "meta"].includes(name),
+});
+
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+/** An element's text, entities decoded and any markup (descriptions often hold HTML) taken out. */
+function plain(value: unknown): string {
+  const raw = value && typeof value === "object" ? ((value as Record<string, unknown>)["#text"] ?? "") : (value ?? "");
+  const decode = (s: string) =>
+    s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (whole, e: string) => {
+      if (e[0] !== "#") return ENTITIES[e.toLowerCase()] ?? whole;
+      const code = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    });
+  // Twice: an escaped description ("&lt;p&gt;") becomes markup, and that markup's entities text.
+  return decode(decode(String(raw)).replace(/<[^>]*>/g, " "))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** The title, authors, date, identifiers, subjects and description an EPUB gives itself. */
+export function epubDetails(bytes: Uint8Array): EpubDetails {
+  const { opfText } = readPackage(bytes);
+  const metadata = (metadataXml.parse(opfText)?.package?.metadata ?? {}) as Record<string, unknown>;
+  const attr = (v: unknown, name: string) => (v && typeof v === "object" ? String((v as Record<string, unknown>)[name] ?? "") : "");
+  // EPUB 3 gives roles in <meta refines="#id" property="role">; EPUB 2 in opf:role.
+  const roles = new Map<string, string>();
+  for (const m of list(metadata.meta)) {
+    if (attr(m, "property") === "role" && attr(m, "refines")) roles.set(attr(m, "refines").replace(/^#/, ""), plain(m));
+  }
+  const authors = list(metadata.creator)
+    .filter((c) => (attr(c, "role") || roles.get(attr(c, "id")) || "aut") === "aut")
+    .map(plain)
+    .filter(Boolean);
+  return {
+    title: plain(list(metadata.title)[0]),
+    authors,
+    date: plain(list(metadata.date)[0]),
+    identifiers: list(metadata.identifier).map(plain).filter(Boolean),
+    subjects: list(metadata.subject).map(plain).filter(Boolean),
+    description: plain(list(metadata.description)[0]),
+  };
 }
 
 const escapeXml = (s: string) =>

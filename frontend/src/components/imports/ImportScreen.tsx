@@ -91,7 +91,12 @@ const ImportScreen: React.FC<{ id: string; onBack: () => void }> = ({ id, onBack
           {job.status === "DRAFT" ? t("imports.draftIntro", { count: job.rowCount }) : t("imports.rowsInList", { count: job.total })}
         </p>
       </div>
-      {job.status === "DRAFT" ? <ImportDraft key={`${job.sheet}:${job.headerRow}`} job={job} /> : <ImportOutcome job={job} onDeleted={onBack} />}
+      {job.status === "DRAFT" ? (
+        // Another sheet, heading row or list starts the draft afresh.
+        <ImportDraft key={`${job.sheet}:${job.headerRow}:${job.archive?.list ?? ""}:${job.rowCount}`} job={job} />
+      ) : (
+        <ImportOutcome job={job} onDeleted={onBack} />
+      )}
       <Modal
         isOpen={discarding}
         type="delete"
