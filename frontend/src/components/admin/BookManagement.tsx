@@ -67,7 +67,7 @@ interface Book {
   description: string | null;
   publishedAt: string;
   coverImage: string | null;
-  pageCount: number;
+  pageCount: number | null;
   quantity: number;
   available: number;
   authors: Author[];
@@ -84,6 +84,7 @@ interface BookFormData {
   description: string;
   publishedAt: string;
   coverImage: string;
+  /** 0: not known. */
   pageCount: number;
   quantity: number;
   authorIds: string[];
@@ -269,7 +270,8 @@ const BookManagement: React.FC = () => {
       errors.isbn = "Enter a valid 10 or 13-character ISBN";
     }
 
-    if (!data.pageCount || data.pageCount < 1) {
+    // Optional: many books come in from stock lists without one.
+    if (data.pageCount < 0) {
       errors.pageCount = "Page count must be at least 1";
     }
 
@@ -350,6 +352,7 @@ const BookManagement: React.FC = () => {
       ...formData,
       isbn: formData.isbn.replace(/[-\s]/g, ""),
       publishedAt: `${year}-01-01`,
+      pageCount: formData.pageCount > 0 ? formData.pageCount : null,
       quantity: formData.format === "DIGITAL" ? 0 : formData.quantity,
     };
 
@@ -419,7 +422,7 @@ const BookManagement: React.FC = () => {
       description: book.description || "",
       publishedAt: publishedYear,
       coverImage: book.coverImage || "",
-      pageCount: book.pageCount,
+      pageCount: book.pageCount ?? 0,
       quantity: book.quantity,
       authorIds: book.authors.map((author) => author.id),
       categoryIds: book.categories.map((category) => category.id),
@@ -908,9 +911,9 @@ const BookManagement: React.FC = () => {
             <FloatingInput
               id="pageCount"
               name="pageCount"
-              label="Page Count"
+              label="Page Count (optional)"
               type="number"
-              value={formData.pageCount.toString()}
+              value={formData.pageCount > 0 ? formData.pageCount.toString() : ""}
               onChange={handleInputChange}
               error={fieldErrors.pageCount}
             />

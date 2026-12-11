@@ -1087,13 +1087,13 @@
     "continueTitle":     "Reprendre la lecture"
   },
   "imports": {
-    "eyebrow": "Membres",
+    "eyebrow": "Membres et catalogue",
     "title": "Importer",
-    "subtitle": "Ajoutez ou mettez à jour de nombreux membres d'un coup à partir d'un tableur : une liste de classe, une liste du personnel, les inscrits de l'année.",
+    "subtitle": "Ajoutez ou mettez à jour de nombreux membres ou livres d'un coup à partir d'un tableur : une liste de classe, les inscrits de l'année, l'inventaire de la bibliothèque.",
     "back": "Tous les imports",
     "loadFailed": "Impossible de charger cet import",
     "notFound": "Cet import n'existe plus",
-    "notFoundHint": "Il a peut-être été supprimé. Les membres qu'il a ajoutés sont toujours là.",
+    "notFoundHint": "Il a peut-être été supprimé. Les membres ou livres qu'il a ajoutés sont toujours là.",
     "draftIntro_one": "1 ligne lue. Vérifiez les colonnes et les lignes ci-dessous, puis lancez l'import : rien n'est enregistré avant.",
     "draftIntro_other": "{{count}} lignes lues. Vérifiez les colonnes et les lignes ci-dessous, puis lancez l'import : rien n'est enregistré avant.",
     "rowsInList_one": "1 ligne dans la liste.",
@@ -1107,7 +1107,9 @@
       "needs": "Chaque personne a besoin d'un nom, et d'un matricule ou d'un e-mail pour se connecter. Les lignes de titre au-dessus des en-têtes ne gênent pas.",
       "reading": "Lecture de la liste…",
       "tooBig": "Le fichier dépasse 10 Mo. Découpez la liste en plusieurs fichiers.",
-      "failed": "La liste n'a pas pu être lue"
+      "failed": "La liste n'a pas pu être lue",
+      "kind": "Ce que contient la liste",
+      "needsBooks": "Chaque livre a besoin d'un ISBN ; un nouveau livre a aussi besoin d'un titre et d'une année de publication. Les lignes de titre au-dessus des en-têtes ne gênent pas."
     },
     "list": {
       "title": "Imports précédents",
@@ -1156,7 +1158,9 @@
       "noHeading": "(sans en-tête)",
       "empty": "Vide",
       "fieldFor": "Contenu de la colonne {{column}}",
-      "leaveOut": "Ignorer"
+      "leaveOut": "Ignorer",
+      "missingIsbn": "Choisissez la colonne des ISBN : les livres sont reconnus par leur ISBN, ce qui permet d'importer à nouveau la même liste.",
+      "missingTitle": "Choisissez la colonne des titres : les livres nouveaux au catalogue en ont besoin."
     },
     "fields": {
       "FULL_NAME": "Nom complet (nom et prénoms)",
@@ -1173,7 +1177,16 @@
       "POSITION": "Fonction (enseignants et personnel)",
       "ORGANISATION": "Organisme (visiteurs)",
       "ID_NUMBER": "N° de pièce d'identité (visiteurs)",
-      "BIRTH_DATE": "Date de naissance (règles de mot de passe seulement)"
+      "BIRTH_DATE": "Date de naissance (règles de mot de passe seulement)",
+      "ISBN": "ISBN",
+      "TITLE": "Titre",
+      "SUBTITLE": "Sous-titre (ajouté au titre)",
+      "AUTHORS": "Auteurs",
+      "CATEGORIES": "Catégories (rayon, sujet)",
+      "PUBLISHED": "Année de publication",
+      "PAGES": "Pages",
+      "COPIES": "Exemplaires",
+      "DESCRIPTION": "Description"
     },
     "options": {
       "title": "Options",
@@ -1257,7 +1270,10 @@
       "actions": "Actions",
       "edit": "Corriger cette ligne",
       "include": "Remettre dans l'import",
-      "exclude": "Écarter de l'import"
+      "exclude": "Écarter de l'import",
+      "book": "Livre",
+      "copies_one": "1 exemplaire",
+      "copies_other": "{{count}} exemplaires"
     },
     "outcome": {
       "CREATE": "À ajouter",
@@ -1265,7 +1281,8 @@
       "UNCHANGED": "À jour",
       "ERROR": "Impossible",
       "EXCLUDED": "Écartée",
-      "REACTIVATE": "À réactiver"
+      "REACTIVATE": "À réactiver",
+      "COPY": "Autre exemplaire"
     },
     "edit": {
       "title": "Corriger la ligne {{line}}",
@@ -1346,7 +1363,7 @@
     "delete": {
       "button": "Supprimer cet import",
       "title": "Supprimer cet import ?",
-      "text": "Son rapport et les premiers mots de passe conservés sont supprimés. Les membres ajoutés ou mis à jour restent tels quels.",
+      "text": "Son rapport et les premiers mots de passe conservés sont supprimés. Les membres ou livres ajoutés ou mis à jour restent tels quels.",
       "confirm": "Supprimer",
       "done": "Import supprimé"
     },
@@ -1390,7 +1407,53 @@
       "PASSWORD_PART_MISSING": "La règle de mot de passe demande {{value}}, que cette ligne n'a pas.",
       "PASSWORD_TOO_SHORT": "La règle de mot de passe donne moins de 8 caractères pour cette personne.",
       "REACTIVATE": "Désactivé jusqu'ici : l'import réactive ce compte.",
-      "TAKEN_MEANWHILE": "Quelqu'un avec ce matricule ou cet e-mail a été ajouté pendant l'import."
+      "TAKEN_MEANWHILE": "Quelqu'un avec ce matricule ou cet e-mail a été ajouté pendant l'import.",
+      "ISBN_MISSING": "Pas d'ISBN : les livres sont reconnus par leur ISBN.",
+      "ISBN_INVALID": "« {{value}} » n'est pas un ISBN : 10 ou 13 chiffres (le dernier des 10 peut être X).",
+      "ISBN_PADDED": "Lu comme {{value}} : le tableur avait supprimé le zéro du début.",
+      "ISBN_CHECK": "Le dernier chiffre de « {{value}} » ne correspond pas : vérifiez la saisie.",
+      "PAGES_IGNORED": "« {{value}} » n'est pas un nombre de pages : ignoré.",
+      "COPIES_INVALID": "« {{value}} » n'est pas un nombre d'exemplaires.",
+      "AUTHOR_IGNORED": "« {{value}} » est trop long pour un nom : ignoré.",
+      "CATEGORY_IGNORED": "« {{value}} » est trop long pour une catégorie : ignoré.",
+      "ISBN_OTHER_TITLE": "La ligne {{value}} a cet ISBN avec un autre titre.",
+      "COPY_OF_ERROR": "Autre exemplaire du livre de la ligne {{value}}, qui ne peut pas être importé.",
+      "COPY_OF_LINE": "Autre exemplaire du livre de la ligne {{value}}.",
+      "COPIES_COUNTED": "{{value}} lignes de la liste ont cet ISBN : {{value}} exemplaires.",
+      "BOOK_IN_RECYCLE_BIN": "« {{value}} » est dans la corbeille : restaurez-le d'abord.",
+      "TITLE_MISSING": "Le titre manque : un nouveau livre en a besoin.",
+      "TITLE_CHANGES": "Le catalogue a cet ISBN sous le titre « {{value}} » : le titre va changer. Vérifiez l'ISBN.",
+      "PUBLISHED_INVALID": "« {{value}} » n'est pas une année de publication.",
+      "PUBLISHED_MISSING": "L'année de publication manque : un nouveau livre en a besoin.",
+      "PUBLISHED_IGNORED": "« {{value}} » n'est pas une année de publication : ignoré.",
+      "COPIES_DEFAULT": "Pas de nombre d'exemplaires : un exemplaire.",
+      "COPIES_ZERO": "Un livre imprimé a au moins un exemplaire.",
+      "COPIES_ON_LOAN": "{{value}} exemplaires sont prêtés ou demandés : la bibliothèque ne peut pas en avoir moins.",
+      "NEW_AUTHORS": "Nouveaux auteurs au catalogue : {{value}}.",
+      "NEW_CATEGORIES": "Nouvelles catégories au catalogue : {{value}}.",
+      "BOOK_TAKEN_MEANWHILE": "Un livre avec cet ISBN a été ajouté pendant l'import.",
+      "BOOK_CHANGED_MEANWHILE": "Le livre a changé pendant l'import (exemplaires prêtés, ou livre supprimé) : il n'a pas été mis à jour."
+    },
+    "kind": {
+      "MEMBERS": "Membres",
+      "BOOKS": "Livres"
+    },
+    "bookOptions": {
+      "rowsAre": "Chaque ligne de la liste est",
+      "TITLES": "Un titre",
+      "COPIES": "Un exemplaire",
+      "rowsAreHint": {
+        "TITLES": "Une ligne par livre, avec son nombre d'exemplaires dans une colonne.",
+        "COPIES": "Une ligne par exemplaire, comme dans un registre d'inventaire : les lignes de même ISBN sont comptées comme exemplaires."
+      },
+      "copies": "Les exemplaires de la liste sont",
+      "TOTAL": "Tout ce que la bibliothèque possède",
+      "ADD": "De nouveaux exemplaires à ajouter",
+      "copiesHint": {
+        "TOTAL": "Un livre déjà au catalogue prend le nombre d'exemplaires de la liste. Les exemplaires prêtés y sont comptés.",
+        "ADD": "Des exemplaires qui viennent d'arriver : ils s'ajoutent à ceux que la bibliothèque possède déjà."
+      },
+      "neverRemoved": "Une case vide ne change rien, et les auteurs et catégories sont ajoutés, jamais retirés."
     }
   },
   "lang": {

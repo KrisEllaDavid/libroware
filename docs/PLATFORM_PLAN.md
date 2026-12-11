@@ -391,6 +391,31 @@ Progress:
       passwords are kept encrypted (AES-256-GCM, key derived from `JWT_SECRET`) only until
       they have all lapsed, or until the admin forgets them sooner. They never reach the
       browser's saved cache. PDF member lists, books, e-books in bulk and exports are next.
+- [x] Import centre: the book catalogue (2026-12-11). The Import tab now asks what a list
+      holds, members or books (`POST /api/imports/books`), and offers the last choice
+      first. A book list goes through the same steps as a members list: sheet and heading
+      line, columns matched from their headings (ISBN, title, subtitle, authors,
+      categories, year, pages, copies, description) and remembered per kind, every row
+      checked before anything is saved, corrections, a background run and a report. Books
+      are matched on **ISBN**. An ISBN-10 and its ISBN-13 are the same book, however either
+      is written (hyphens, spaces, "ISBN", a leading zero the spreadsheet dropped). A last
+      digit that does not check is a warning. Authors are read as lists name them
+      ("Achebe, Chinua; Soyinka, Wole", "BÂ Mariama", "Collectif" for none). They are
+      matched to the catalogue's however the name is ordered, accented or capitalised, and
+      categories by name. Those the catalogue lacks are added once, with the first book
+      that names them, and the check lists them. A book already there is updated with
+      what the row says: an empty cell changes nothing, and authors and categories are
+      added, never taken away. A changed title is flagged, in case the ISBN is wrong.
+      Options: each row is a **title** (with its copies) or **one copy** (an inventory
+      register, whose rows with the same ISBN are counted), and the copies are the
+      library's **total** or **new copies to add**. A list cannot leave the library fewer
+      copies than are on loan, and a run that meets loans made since the check leaves that
+      book as it was. An e-book only that gains copies becomes print and e-book. Problems
+      include a missing or malformed ISBN, a new book without a title or year, a duplicate
+      in the list, and a book in the recycle bin. A book's **page count** is now optional
+      (migration `books_import`): stock lists rarely give one, and the book form no longer
+      requires it. Books without an ISBN cannot be imported. PDF member lists, e-books in
+      bulk and exports are next.
 
 ## 7. Phase 5: UI rebuild (shadcn, responsive per role)
 

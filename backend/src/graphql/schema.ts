@@ -178,7 +178,8 @@ type Book {
   (from ISBN lookup) until the server copies it in.
   """
   coverImage: String
-  pageCount: Int!
+  "Not known for every book (stock lists rarely give it)."
+  pageCount: Int
   format: BookFormat!
   "Print copies; 0 for an e-book only."
   quantity: Int!
@@ -607,7 +608,7 @@ input BookCreateInput {
   description: String
   publishedAt: String!
   coverImage: String
-  pageCount: Int!
+  pageCount: Int
   "Ignored for an e-book only, which has no copies."
   quantity: Int!
   format: BookFormat
@@ -623,6 +624,7 @@ input BookUpdateInput {
   description: String
   publishedAt: String
   coverImage: String
+  "Null clears it."
   pageCount: Int
   "Copies on loan stay on loan: a change adds to or takes from those on the shelf."
   quantity: Int
@@ -908,6 +910,8 @@ enum UploadType {
 
 enum ImportKind {
   MEMBERS
+  "The book catalogue, matched on ISBN."
+  BOOKS
 }
 
 enum ImportStatus {
@@ -966,7 +970,10 @@ type ImportJob {
   "Rows below the headings."
   rowCount: Int!
   excludedCount: Int!
-  options: MemberImportOptions!
+  "A members import's options (null for books)."
+  options: MemberImportOptions
+  "A books import's options (null for members)."
+  bookOptions: BookImportOptions
   total: Int!
   processed: Int!
   created: Int!
@@ -1013,6 +1020,32 @@ input MemberImportOptionsInput {
   rollover: Boolean!
 }
 
+"What a row of a book list is."
+enum BookRowsAre {
+  "A title, with its number of copies."
+  TITLES
+  "One copy, as in an inventory register: rows with the same ISBN are counted."
+  COPIES
+}
+
+"What the copies a book list gives are."
+enum BookCopiesMode {
+  "How many the library holds."
+  TOTAL
+  "How many it has just received: added to those it has."
+  ADD
+}
+
+type BookImportOptions {
+  rowsAre: BookRowsAre!
+  copies: BookCopiesMode!
+}
+
+input BookImportOptionsInput {
+  rowsAre: BookRowsAre!
+  copies: BookCopiesMode!
+}
+
 "The check before an import runs (a dry run): nothing is written."
 type ImportPreview {
   create: Int!
@@ -1039,16 +1072,31 @@ type ImportRow {
   outcome: ImportOutcome!
   "Every cell of the row, as read (with corrections)."
   cells: [String!]!
-  firstName: String!
-  lastName: String!
+  "Members: who the row is (null for books)."
+  firstName: String
+  lastName: String
   matricule: String
   email: String
-  category: MemberCategory!
+  category: MemberCategory
   "The member this row matched."
   memberId: ID
+  "Books: the book the row is (null for members)."
+  book: ImportBookRow
   "For an update: the fields that change."
   changes: [String!]!
   messages: [ImportMessage!]!
+}
+
+type ImportBookRow {
+  "The row's title, or the catalogue's when the row has none."
+  title: String!
+  isbn: String
+  authors: [String!]!
+  categories: [String!]!
+  "The copies the book will have."
+  copies: Int
+  "The book this row matched."
+  bookId: ID
 }
 
 type ImportMessage {
@@ -1065,10 +1113,15 @@ type ImportReportRow {
   index: Int!
   line: Int!
   result: ImportResult!
+  "The member's name, or the book's title."
   name: String!
   matricule: String
   email: String
   memberId: ID
+  bookId: ID
+  isbn: String
+  "The book's authors, as the row names them."
+  authors: String
   code: String
   text: String
   "What the reason names: another row's line, someone's name."
@@ -1108,15 +1161,15 @@ extend type Query {
 extend type Mutation {
   "Reads another sheet, or takes the headings from another row (found as on upload when left out). Corrections are lost."
   chooseImportSheet(id: ID!, sheet: Int!, headerRow: Int): ImportJob!
-  "Which field each column fills (null: left out), and the import's options."
-  mapImportColumns(id: ID!, mapping: [String]!, options: MemberImportOptionsInput!): ImportJob!
+  "Which field each column fills (null: left out), and the import's options (options for members, bookOptions for books)."
+  mapImportColumns(id: ID!, mapping: [String]!, options: MemberImportOptionsInput, bookOptions: BookImportOptionsInput): ImportJob!
   "Corrects cells of a row, or leaves the row out (or back in)."
   editImportRow(id: ID!, index: Int!, cells: [ImportCellInput!], excluded: Boolean): ImportJob!
   "Runs the import in the background (or carries on one that stopped)."
   startImport(id: ID!, confirmRollover: Boolean): ImportJob!
   "Forgets the first passwords kept for slips. The passwords still work."
   forgetImportCredentials(id: ID!): ImportJob!
-  "Deletes the import (not the members it added)."
+  "Deletes the import (not the members or books it added)."
   deleteImport(id: ID!): Boolean!
 }
 `;

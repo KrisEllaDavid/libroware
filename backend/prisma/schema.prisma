@@ -127,7 +127,8 @@ model Book {
   coverImage   String?
   coverFileId  String?       @unique
   coverFile    StoredFile?   @relation("BookCover", fields: [coverFileId], references: [id], onDelete: SetNull)
-  pageCount    Int
+  /// Unknown for many books brought in from a stock list.
+  pageCount    Int?
   /// Print copies, an e-book, or both. An e-book only has no copies (quantity 0).
   format       BookFormat    @default(PHYSICAL)
   quantity     Int           @default(1)
@@ -479,6 +480,8 @@ model StoredFile {
 /// What an import brings in.
 enum ImportKind {
   MEMBERS
+  /// The book catalogue, matched on ISBN.
+  BOOKS
 }
 
 enum ImportStatus {

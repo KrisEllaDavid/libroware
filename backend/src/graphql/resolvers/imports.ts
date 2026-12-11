@@ -6,21 +6,19 @@
  */
 
 import type { ImportJob, Prisma } from "@prisma/client";
+import { type BooksPlan, planBooks, readBookOptions } from "../../services/imports/books.js";
+import { KINDS } from "../../services/imports/kinds.js";
 import {
   checkPattern,
-  isMemberField,
-  looksLikeHeading,
   type MembersPlan,
-  type MemberField,
   makePassword,
   type Outcome,
   planMembers,
   readOptions,
-  suggestMapping,
 } from "../../services/imports/members.js";
 import { columnLetter, guessHeaderRow, normaliseHeading, readList, table, UnreadableList } from "../../services/imports/read.js";
 import { columnMemory, usableCredentials } from "../../services/imports/routes.js";
-import { claimImport, launchImport, planInput, type ReportEntry, releaseImport } from "../../services/imports/run.js";
+import { bookPlanInput, claimImport, launchImport, planInput, type ReportEntry, releaseImport } from "../../services/imports/run.js";
 import { openCredentials } from "../../services/imports/secrets.js";
 import { type Ctx, requireAdmin, userError } from "../context.js";
 
@@ -69,13 +67,17 @@ async function topOf(ctx: Ctx, job: JobParent): Promise<{ rows: string[][]; line
   return topRowsCache;
 }
 
-interface PreviewParent {
-  job: ImportJob;
-  plan: MembersPlan;
+type PreviewParent = { job: ImportJob } & ({ kind: "MEMBERS"; plan: MembersPlan } | { kind: "BOOKS"; plan: BooksPlan });
+
+/** What the rows of an import will do: the dry run. */
+async function planOf(ctx: Ctx, job: ImportJob): Promise<PreviewParent> {
+  return job.kind === "BOOKS"
+    ? { job, kind: "BOOKS", plan: await planBooks(ctx.prisma, bookPlanInput(job)) }
+    : { job, kind: "MEMBERS", plan: await planMembers(ctx.prisma, planInput(job)) };
 }
 
-const rowsWith = (plan: MembersPlan, outcome?: Outcome | null) =>
-  outcome ? plan.rows.filter((r) => r.outcome === outcome) : plan.rows;
+const rowsWith = <R extends { outcome: Outcome }>(rows: R[], outcome?: Outcome | null) =>
+  outcome ? rows.filter((r) => r.outcome === outcome) : rows;
 
 export const importResolvers = {
   Query: {
@@ -104,8 +106,7 @@ export const importResolvers = {
 
     importPreview: async (_: unknown, { id }: { id: string }, ctx: Ctx): Promise<PreviewParent> => {
       requireAdmin(ctx, ADMINS_ONLY);
-      const job = await findJob(ctx, id);
-      return { job, plan: await planMembers(ctx.prisma, planInput(job)) };
+      return planOf(ctx, await findJob(ctx, id));
     },
 
     importReport: async (
@@ -163,7 +164,8 @@ export const importResolvers = {
       }
       const chosen = sheets[sheet];
       if (!chosen || chosen.rows.length === 0) throw userError("This sheet is empty");
-      const headerRow = asked ?? guessHeaderRow(chosen.rows, looksLikeHeading);
+      const rules = KINDS[job.kind];
+      const headerRow = asked ?? guessHeaderRow(chosen.rows, rules.looksLikeHeading);
       if (!Number.isInteger(headerRow) || headerRow < 0 || headerRow >= Math.min(chosen.rows.length, 30)) {
         throw userError("Choose a row among the first ones of the sheet");
       }
@@ -183,7 +185,7 @@ export const importResolvers = {
           rows: found.rows,
           lines: found.lines,
           excluded: [],
-          mapping: suggestMapping(found.headers, await columnMemory(ctx.prisma)),
+          mapping: rules.suggestMapping(found.headers, await columnMemory(ctx.prisma, job.kind)) as Prisma.InputJsonValue,
           total: found.rows.length,
         },
       });
@@ -195,40 +197,51 @@ export const importResolvers = {
         id,
         mapping,
         options,
+        bookOptions,
       }: {
         id: string;
         mapping: (string | null)[];
-        options: { category: string; passwordMode: string; passwordPattern: string; rollover: boolean };
+        options?: { category: string; passwordMode: string; passwordPattern: string; rollover: boolean } | null;
+        bookOptions?: { rowsAre: string; copies: string } | null;
       },
       ctx: Ctx,
     ) => {
       requireAdmin(ctx, ADMINS_ONLY);
       const job = await findJob(ctx, id);
       mustBeDraft(job);
+      const rules = KINDS[job.kind];
       const headers = job.headers as string[];
       if (mapping.length !== headers.length) throw userError("Give a field, or none, for every column");
-      const seen = new Set<MemberField>();
+      const seen = new Set<string>();
       const fields = mapping.map((f) => {
         if (f === null || f === "") return null;
-        if (!isMemberField(f)) throw userError(`${f} is not a field members are imported into`);
+        if (!rules.isField(f)) throw userError(`${f} is not a field ${rules.noun} are imported into`);
         if (seen.has(f)) throw userError("The same field is chosen for two columns");
         seen.add(f);
         return f;
       });
-      if (!CATEGORIES.includes(options.category)) throw userError("Choose a category");
-      const pattern = options.passwordPattern.trim();
-      if (options.passwordMode === "PATTERN") {
-        const { error } = checkPattern(pattern);
-        if (error) throw userError(error);
+
+      let next: object;
+      if (job.kind === "BOOKS") {
+        if (!bookOptions) throw userError("Give the options of a books import");
+        next = readBookOptions(bookOptions);
+      } else {
+        if (!options) throw userError("Give the options of a members import");
+        if (!CATEGORIES.includes(options.category)) throw userError("Choose a category");
+        const pattern = options.passwordPattern.trim();
+        if (options.passwordMode === "PATTERN") {
+          const { error } = checkPattern(pattern);
+          if (error) throw userError(error);
+        }
+        const current = readOptions(job.options);
+        next = {
+          ...current,
+          category: options.category,
+          passwordMode: options.passwordMode === "PATTERN" ? "PATTERN" : "RANDOM",
+          passwordPattern: pattern || current.passwordPattern,
+          rollover: !!options.rollover,
+        };
       }
-      const current = readOptions(job.options);
-      const next = {
-        ...current,
-        category: options.category,
-        passwordMode: options.passwordMode === "PATTERN" ? "PATTERN" : "RANDOM",
-        passwordPattern: pattern || current.passwordPattern,
-        rollover: !!options.rollover,
-      };
 
       // Remembered for the next list with these headings ("" for a column left out).
       await Promise.all(
@@ -237,8 +250,8 @@ export const importResolvers = {
           if (!heading || /^[a-z]{1,2}$/.test(heading)) return null; // a bare column letter says nothing
           const field = fields[column] ?? "";
           return ctx.prisma.importColumn.upsert({
-            where: { kind_heading: { kind: "MEMBERS", heading } },
-            create: { kind: "MEMBERS", heading, field },
+            where: { kind_heading: { kind: job.kind, heading } },
+            create: { kind: job.kind, heading, field },
             update: { field },
           });
         }),
@@ -284,13 +297,13 @@ export const importResolvers = {
       const { userId } = requireAdmin(ctx, ADMINS_ONLY);
       const job = await findJob(ctx, id);
       if (job.status !== "DRAFT" && job.status !== "FAILED") throw userError("This import has already run");
-      const input = planInput(job);
-      if (input.options.rollover && !confirmRollover) {
+      const rollover = job.kind === "MEMBERS" && readOptions(job.options).rollover;
+      if (rollover && !confirmRollover) {
         throw userError("Confirm that the students missing from this list are switched off");
       }
       if (job.status === "DRAFT") {
-        const plan = await planMembers(ctx.prisma, input);
-        if (plan.counts.CREATE + plan.counts.UPDATE === 0 && !input.options.rollover) {
+        const { plan } = await planOf(ctx, job);
+        if (plan.counts.CREATE + plan.counts.UPDATE === 0 && !rollover) {
           throw userError("Nothing to import: every row is up to date, left out, or has an error");
         }
       }
@@ -303,7 +316,9 @@ export const importResolvers = {
             startedAt: job.startedAt ?? new Date(),
             finishedAt: null,
             error: null,
-            options: { ...input.options, rolloverConfirmed: input.options.rollover } as Prisma.InputJsonValue,
+            ...(job.kind === "MEMBERS" && {
+              options: { ...readOptions(job.options), rolloverConfirmed: rollover } as Prisma.InputJsonValue,
+            }),
           },
         });
         launchImport(ctx.prisma, id, userId);
@@ -353,9 +368,11 @@ export const importResolvers = {
     rowCount: (job: JobParent) => job.total ?? 0,
     excludedCount: (job: JobParent) => job.excluded?.length ?? 0,
     options: (job: JobParent) => {
+      if (job.kind === "BOOKS") return null;
       const { rolloverConfirmed: _, ...options } = readOptions(job.options);
       return options;
     },
+    bookOptions: (job: JobParent) => (job.kind === "BOOKS" ? readBookOptions(job.options) : null),
     hasCredentials: (job: JobParent) =>
       job.credentials !== undefined ? !!job.credentials : !!job.hasCredentialsKnown,
     createdBy: (job: JobParent, _: unknown, ctx: Ctx) =>
@@ -368,24 +385,38 @@ export const importResolvers = {
     unchanged: ({ plan }: PreviewParent) => plan.counts.UNCHANGED,
     error: ({ plan }: PreviewParent) => plan.counts.ERROR,
     excluded: ({ plan }: PreviewParent) => plan.counts.EXCLUDED,
-    passwordStrength: ({ plan }: PreviewParent) =>
-      plan.passwordStrength && plan.passwordStrength !== "OK" ? plan.passwordStrength : null,
-    passwordExample: ({ plan, job }: PreviewParent) => {
-      const first = plan.rows.find((r) => r.outcome === "CREATE");
-      return first ? makePassword(readOptions(job.options), first.person) : null;
+    passwordStrength: (parent: PreviewParent) => {
+      const strength = parent.kind === "MEMBERS" ? parent.plan.passwordStrength : null;
+      return strength && strength !== "OK" ? strength : null;
     },
-    rolloverCount: ({ plan }: PreviewParent) => plan.rollover.count,
-    rolloverSample: ({ plan }: PreviewParent) => plan.rollover.sample,
-    rows: (
-      { plan, job }: PreviewParent,
-      { outcome, skip, take }: { outcome?: Outcome | null; skip?: number | null; take?: number | null },
-    ) => {
+    passwordExample: (parent: PreviewParent) => {
+      if (parent.kind !== "MEMBERS") return null;
+      const first = parent.plan.rows.find((r) => r.outcome === "CREATE");
+      return first ? makePassword(readOptions(parent.job.options), first.person) : null;
+    },
+    rolloverCount: (parent: PreviewParent) => (parent.kind === "MEMBERS" ? parent.plan.rollover.count : 0),
+    rolloverSample: (parent: PreviewParent) => (parent.kind === "MEMBERS" ? parent.plan.rollover.sample : []),
+    rows: (parent: PreviewParent, { outcome, skip, take }: { outcome?: Outcome | null; skip?: number | null; take?: number | null }) => {
+      const { job } = parent;
       const from = Math.max(skip ?? 0, 0);
+      const to = from + Math.min(Math.max(take ?? 50, 1), 200);
       const cells = job.rows as string[][];
-      return rowsWith(plan, outcome)
-        .slice(from, from + Math.min(Math.max(take ?? 50, 1), 200))
-        .map((r) => ({ ...r, line: job.lines[r.index] ?? r.index + 1, cells: cells[r.index] ?? [] }));
+      const where = (index: number) => ({ line: job.lines[index] ?? index + 1, cells: cells[index] ?? [] });
+      if (parent.kind === "BOOKS") {
+        return rowsWith(parent.plan.rows, outcome)
+          .slice(from, to)
+          .map(({ write: _, title, isbn, authors, categories, copies, bookId, ...r }) => ({
+            ...r,
+            ...where(r.index),
+            memberId: null,
+            book: { title, isbn, authors, categories, copies, bookId },
+          }));
+      }
+      return rowsWith(parent.plan.rows, outcome)
+        .slice(from, to)
+        .map((r) => ({ ...r, ...where(r.index), book: null }));
     },
-    rowsCount: ({ plan }: PreviewParent, { outcome }: { outcome?: Outcome | null }) => rowsWith(plan, outcome).length,
+    rowsCount: (parent: PreviewParent, { outcome }: { outcome?: Outcome | null }) =>
+      rowsWith<{ outcome: Outcome }>(parent.plan.rows, outcome).length,
   },
 };

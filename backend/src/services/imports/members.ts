@@ -17,6 +17,7 @@ import type { AcademicLevel, AcademicUnit, Gender, MemberCategory, Prisma, User 
 import type { DbTx } from "../../db.js";
 import { EMAIL_REGEX } from "../../graphql/resolvers/user.js";
 import { type MemberRecordInput, memberRecord, normaliseMatricule } from "../memberRecord.js";
+import { looksLikeHeadingOf, suggestFields } from "./headings.js";
 import { normaliseHeading } from "./read.js";
 
 // ── Fields ───────────────────────────────────────────────────────────────────
@@ -80,59 +81,19 @@ const HEADINGS: Record<MemberField, string[]> = {
   ],
 };
 
-/** How well a heading names a field: 3 exactly, 1 when it contains one of its names, else 0. */
-function headingScore(heading: string, field: MemberField): { score: number; length: number } {
-  let best = { score: 0, length: 0 };
-  for (const name of HEADINGS[field]) {
-    if (heading === name) return { score: 3, length: name.length };
-    // Short names ("id", "tel", "nom") only count on their own.
-    if (name.length >= 4 && ` ${heading} `.includes(` ${name} `) && name.length > best.length) {
-      best = { score: 1, length: name.length };
-    }
-  }
-  return best;
-}
+const MEMBER_HEADINGS = { fields: MEMBER_FIELDS, names: HEADINGS };
 
 /** Whether a cell reads as a column heading: to find the heading row. */
-export const looksLikeHeading = (cell: string): boolean => {
-  const heading = normaliseHeading(cell);
-  return MEMBER_FIELDS.some((field) => headingScore(heading, field).score > 0);
-};
+export const looksLikeHeading = looksLikeHeadingOf(MEMBER_HEADINGS);
 
 /**
  * A field for each column: what the admin chose last time for that heading,
  * else the best-named field. Each field goes to one column at most.
  */
 export function suggestMapping(headers: string[], memory: Map<string, string>): (MemberField | null)[] {
-  const mapping: (MemberField | null)[] = headers.map(() => null);
-  const taken = new Set<MemberField>();
-  const decided = new Set<number>();
-  headers.forEach((header, column) => {
-    const remembered = memory.get(normaliseHeading(header));
-    if (remembered === undefined) return;
-    decided.add(column);
-    if (isMemberField(remembered) && !taken.has(remembered)) {
-      mapping[column] = remembered;
-      taken.add(remembered);
-    }
-  });
-  const candidates: { column: number; field: MemberField; score: number; length: number }[] = [];
-  headers.forEach((header, column) => {
-    if (decided.has(column)) return;
-    const heading = normaliseHeading(header);
-    for (const field of MEMBER_FIELDS) {
-      const { score, length } = headingScore(heading, field);
-      if (score) candidates.push({ column, field, score, length });
-    }
-  });
-  candidates.sort((a, b) => b.score - a.score || b.length - a.length || a.column - b.column);
-  for (const c of candidates) {
-    if (mapping[c.column] || taken.has(c.field)) continue;
-    mapping[c.column] = c.field;
-    taken.add(c.field);
-  }
+  const mapping = suggestFields(MEMBER_HEADINGS, headers, memory);
   // A full name and separate names together: the separate ones win.
-  if (taken.has("FULL_NAME") && taken.has("LAST_NAME") && taken.has("FIRST_NAME")) {
+  if (mapping.includes("FULL_NAME") && mapping.includes("LAST_NAME") && mapping.includes("FIRST_NAME")) {
     mapping[mapping.indexOf("FULL_NAME")] = null;
   }
   return mapping;

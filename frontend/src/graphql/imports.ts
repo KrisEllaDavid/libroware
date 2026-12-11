@@ -6,6 +6,7 @@ import type { MemberCategory } from "../types";
  * (utils/importFiles.ts); everything else is here.
  */
 
+export type ImportKind = "MEMBERS" | "BOOKS";
 export type ImportStatus = "DRAFT" | "RUNNING" | "DONE" | "FAILED";
 export type ImportOutcome = "CREATE" | "UPDATE" | "UNCHANGED" | "ERROR" | "EXCLUDED";
 export type ImportResult = "CREATED" | "UPDATED" | "UNCHANGED" | "EXCLUDED" | "FAILED";
@@ -32,6 +33,24 @@ export const MEMBER_FIELDS = [
 ] as const;
 export type MemberField = (typeof MEMBER_FIELDS)[number];
 
+/** The fields a column of a book list can fill. */
+export const BOOK_FIELDS = [
+  "ISBN",
+  "TITLE",
+  "SUBTITLE",
+  "AUTHORS",
+  "CATEGORIES",
+  "PUBLISHED",
+  "PAGES",
+  "COPIES",
+  "DESCRIPTION",
+] as const;
+export type BookField = (typeof BOOK_FIELDS)[number];
+export type ImportField = MemberField | BookField;
+
+/** The fields of each kind of list, in the order they are offered. */
+export const FIELDS_OF: Record<ImportKind, readonly ImportField[]> = { MEMBERS: MEMBER_FIELDS, BOOKS: BOOK_FIELDS };
+
 /** The parts a password rule can use. */
 export const PASSWORD_PARTS = ["MATRICULE", "LASTNAME", "FIRSTNAME", "INITIALS", "BIRTHYEAR", "YEAR", "RANDOM4"] as const;
 
@@ -39,7 +58,7 @@ export interface ImportColumn {
   index: number;
   letter: string;
   heading: string;
-  field: MemberField | null;
+  field: ImportField | null;
   samples: string[];
 }
 
@@ -50,8 +69,19 @@ export interface MemberImportOptions {
   rollover: boolean;
 }
 
+/** One row per title (with its copies), or one row per copy (an inventory register). */
+export type BookRowsAre = "TITLES" | "COPIES";
+/** The copies a list gives: the library's total, or copies just received. */
+export type BookCopiesMode = "TOTAL" | "ADD";
+
+export interface BookImportOptions {
+  rowsAre: BookRowsAre;
+  copies: BookCopiesMode;
+}
+
 export interface ImportSummary {
   id: string;
+  kind: ImportKind;
   status: ImportStatus;
   fileName: string;
   createdAt: string;
@@ -79,7 +109,10 @@ export interface ImportJob extends ImportSummary {
   excludedCount: number;
   error: string | null;
   columns: ImportColumn[];
-  options: MemberImportOptions;
+  /** Members imports only. */
+  options: MemberImportOptions | null;
+  /** Books imports only. */
+  bookOptions: BookImportOptions | null;
 }
 
 export interface ImportMessage {
@@ -95,14 +128,27 @@ export interface ImportRow {
   line: number;
   outcome: ImportOutcome;
   cells: string[];
-  firstName: string;
-  lastName: string;
+  /** Members (null for books). */
+  firstName: string | null;
+  lastName: string | null;
   matricule: string | null;
   email: string | null;
-  category: MemberCategory;
+  category: MemberCategory | null;
   memberId: string | null;
-  changes: MemberField[];
+  /** Books (null for members). */
+  book: ImportBookRow | null;
+  changes: ImportField[];
   messages: ImportMessage[];
+}
+
+export interface ImportBookRow {
+  title: string;
+  isbn: string | null;
+  authors: string[];
+  categories: string[];
+  /** The copies the book will have. */
+  copies: number | null;
+  bookId: string | null;
 }
 
 export interface ImportPreview {
@@ -123,10 +169,14 @@ export interface ImportReportRow {
   index: number;
   line: number;
   result: ImportResult;
+  /** The member's name, or the book's title. */
   name: string;
   matricule: string | null;
   email: string | null;
   memberId: string | null;
+  bookId: string | null;
+  isbn: string | null;
+  authors: string | null;
   code: string | null;
   text: string | null;
   value: string | null;
@@ -148,6 +198,7 @@ export interface ImportCredential {
 const SUMMARY = gql`
   fragment ImportSummaryFields on ImportJob {
     id
+    kind
     status
     fileName
     createdAt
@@ -178,6 +229,7 @@ const JOB = gql`
     error
     columns { index letter heading field samples }
     options { category passwordMode passwordPattern rollover }
+    bookOptions { rowsAre copies }
   }
   ${SUMMARY}
 `;
@@ -219,6 +271,7 @@ export const IMPORT_PREVIEW = gql`
         email
         category
         memberId
+        book { title isbn authors categories copies bookId }
         changes
         messages { field severity code text value }
       }
@@ -237,6 +290,9 @@ export const IMPORT_REPORT = gql`
       matricule
       email
       memberId
+      bookId
+      isbn
+      authors
       code
       text
       value
@@ -269,11 +325,17 @@ export const CHOOSE_IMPORT_SHEET = gql`
 `;
 
 export const MAP_IMPORT_COLUMNS = gql`
-  mutation MapImportColumns($id: ID!, $mapping: [String]!, $options: MemberImportOptionsInput!) {
-    mapImportColumns(id: $id, mapping: $mapping, options: $options) {
+  mutation MapImportColumns(
+    $id: ID!
+    $mapping: [String]!
+    $options: MemberImportOptionsInput
+    $bookOptions: BookImportOptionsInput
+  ) {
+    mapImportColumns(id: $id, mapping: $mapping, options: $options, bookOptions: $bookOptions) {
       id
       columns { index letter heading field samples }
       options { category passwordMode passwordPattern rollover }
+      bookOptions { rowsAre copies }
     }
   }
 `;

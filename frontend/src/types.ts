@@ -17,7 +17,8 @@ export interface Book {
   description: string | null;
   publishedAt: string;
   coverImage: string | null;
-  pageCount: number;
+  /** Not known for every book. */
+  pageCount: number | null;
   quantity: number;
   available: number;
   authors: Author[];

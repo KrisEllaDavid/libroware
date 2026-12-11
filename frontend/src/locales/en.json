@@ -1087,13 +1087,13 @@
     "continueTitle":     "Continue reading"
   },
   "imports": {
-    "eyebrow": "Members",
+    "eyebrow": "Members and catalogue",
     "title": "Import",
-    "subtitle": "Add or update many members at once from a spreadsheet: a class list, a staff list, a year's enrolment.",
+    "subtitle": "Add or update many members or books at once from a spreadsheet: a class list, a year's enrolment, the library's stock list.",
     "back": "All imports",
     "loadFailed": "This import could not be loaded",
     "notFound": "This import no longer exists",
-    "notFoundHint": "It may have been deleted. The members it added are still there.",
+    "notFoundHint": "It may have been deleted. The members or books it added are still there.",
     "draftIntro_one": "1 row read. Check the columns and the rows below, then start the import: nothing is saved before that.",
     "draftIntro_other": "{{count}} rows read. Check the columns and the rows below, then start the import: nothing is saved before that.",
     "rowsInList_one": "1 row in the list.",
@@ -1107,7 +1107,9 @@
       "needs": "Each person needs a name, and a matricule or an email to sign in with. Title rows above the headings are fine.",
       "reading": "Reading the list…",
       "tooBig": "The file is larger than 10 MB. Split the list into several files.",
-      "failed": "The list could not be read"
+      "failed": "The list could not be read",
+      "kind": "What the list holds",
+      "needsBooks": "Each book needs an ISBN; a new book also needs a title and a year of publication. Title rows above the headings are fine."
     },
     "list": {
       "title": "Earlier imports",
@@ -1156,7 +1158,9 @@
       "noHeading": "(no heading)",
       "empty": "Empty",
       "fieldFor": "What column {{column}} holds",
-      "leaveOut": "Leave out"
+      "leaveOut": "Leave out",
+      "missingIsbn": "Choose the column with ISBNs: books are matched on them, so the same list can be imported again.",
+      "missingTitle": "Choose the column with titles: books new to the catalogue need one."
     },
     "fields": {
       "FULL_NAME": "Full name (surname and first names)",
@@ -1173,7 +1177,16 @@
       "POSITION": "Position (teachers and staff)",
       "ORGANISATION": "Organisation (visitors)",
       "ID_NUMBER": "ID document number (visitors)",
-      "BIRTH_DATE": "Date of birth (password rules only)"
+      "BIRTH_DATE": "Date of birth (password rules only)",
+      "ISBN": "ISBN",
+      "TITLE": "Title",
+      "SUBTITLE": "Subtitle (added to the title)",
+      "AUTHORS": "Authors",
+      "CATEGORIES": "Categories (shelf, subject)",
+      "PUBLISHED": "Year of publication",
+      "PAGES": "Pages",
+      "COPIES": "Copies",
+      "DESCRIPTION": "Description"
     },
     "options": {
       "title": "Options",
@@ -1257,7 +1270,10 @@
       "actions": "Actions",
       "edit": "Correct this row",
       "include": "Put back in the import",
-      "exclude": "Leave out of the import"
+      "exclude": "Leave out of the import",
+      "book": "Book",
+      "copies_one": "1 copy",
+      "copies_other": "{{count}} copies"
     },
     "outcome": {
       "CREATE": "To add",
@@ -1265,7 +1281,8 @@
       "UNCHANGED": "Up to date",
       "ERROR": "Cannot import",
       "EXCLUDED": "Left out",
-      "REACTIVATE": "To switch back on"
+      "REACTIVATE": "To switch back on",
+      "COPY": "Another copy"
     },
     "edit": {
       "title": "Correct line {{line}}",
@@ -1346,7 +1363,7 @@
     "delete": {
       "button": "Delete this import",
       "title": "Delete this import?",
-      "text": "Its report and any first passwords kept are deleted. The members it added or updated stay as they are.",
+      "text": "Its report and any first passwords kept are deleted. The members or books it added or updated stay as they are.",
       "confirm": "Delete",
       "done": "Import deleted"
     },
@@ -1390,7 +1407,53 @@
       "PASSWORD_PART_MISSING": "The password rule needs {{value}}, which this row does not have.",
       "PASSWORD_TOO_SHORT": "The password rule gives this person fewer than 8 characters.",
       "REACTIVATE": "Switched off until now: the import switches this account back on.",
-      "TAKEN_MEANWHILE": "Someone with this matricule or email was added while the import ran."
+      "TAKEN_MEANWHILE": "Someone with this matricule or email was added while the import ran.",
+      "ISBN_MISSING": "There is no ISBN: books are matched on it.",
+      "ISBN_INVALID": "“{{value}}” is not an ISBN: 10 or 13 digits (the last of 10 may be X).",
+      "ISBN_PADDED": "Read as {{value}}: the spreadsheet had dropped the leading zero.",
+      "ISBN_CHECK": "The last digit of “{{value}}” does not check: look for a typing mistake.",
+      "PAGES_IGNORED": "“{{value}}” is not a number of pages: left out.",
+      "COPIES_INVALID": "“{{value}}” is not a number of copies.",
+      "AUTHOR_IGNORED": "“{{value}}” is too long for a name: left out.",
+      "CATEGORY_IGNORED": "“{{value}}” is too long for a category: left out.",
+      "ISBN_OTHER_TITLE": "Line {{value}} has this ISBN with another title.",
+      "COPY_OF_ERROR": "Another copy of the book on line {{value}}, which cannot be imported.",
+      "COPY_OF_LINE": "Another copy of the book on line {{value}}.",
+      "COPIES_COUNTED": "{{value}} rows of the list have this ISBN: {{value}} copies.",
+      "BOOK_IN_RECYCLE_BIN": "“{{value}}” is in the recycle bin: restore it first.",
+      "TITLE_MISSING": "The title is missing: a new book needs one.",
+      "TITLE_CHANGES": "The catalogue has this ISBN as “{{value}}”: the title will change. Check the ISBN.",
+      "PUBLISHED_INVALID": "“{{value}}” is not a year of publication.",
+      "PUBLISHED_MISSING": "The year of publication is missing: a new book needs one.",
+      "PUBLISHED_IGNORED": "“{{value}}” is not a year of publication: left out.",
+      "COPIES_DEFAULT": "No number of copies: one copy.",
+      "COPIES_ZERO": "A printed book needs at least one copy.",
+      "COPIES_ON_LOAN": "{{value}} copies are on loan or requested: the library cannot hold fewer.",
+      "NEW_AUTHORS": "New authors in the catalogue: {{value}}.",
+      "NEW_CATEGORIES": "New categories in the catalogue: {{value}}.",
+      "BOOK_TAKEN_MEANWHILE": "A book with this ISBN was added while the import ran.",
+      "BOOK_CHANGED_MEANWHILE": "The book changed while the import ran (copies lent, or the book deleted): not updated."
+    },
+    "kind": {
+      "MEMBERS": "Members",
+      "BOOKS": "Books"
+    },
+    "bookOptions": {
+      "rowsAre": "Each row of the list is",
+      "TITLES": "A title",
+      "COPIES": "One copy",
+      "rowsAreHint": {
+        "TITLES": "One row per book, with its number of copies in a column.",
+        "COPIES": "One row per copy, as in an inventory register: the rows with the same ISBN are counted as copies."
+      },
+      "copies": "The copies in the list are",
+      "TOTAL": "All the library holds",
+      "ADD": "New copies to add",
+      "copiesHint": {
+        "TOTAL": "A book already in the catalogue gets the number of copies the list gives. Copies on loan are counted in.",
+        "ADD": "Copies just received: they are added to those the library already has."
+      },
+      "neverRemoved": "An empty cell changes nothing, and authors and categories are added, never taken away."
     }
   },
   "lang": {

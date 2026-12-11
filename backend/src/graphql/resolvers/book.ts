@@ -10,7 +10,8 @@ interface BookCreateInput {
   description?: string | null;
   publishedAt: string;
   coverImage?: string | null;
-  pageCount: number;
+  /** Unknown for some books. */
+  pageCount?: number | null;
   /** Ignored for an e-book only, which has no copies. */
   quantity: number;
   format?: BookFormat | null;
@@ -30,6 +31,13 @@ const withRelations = {
   categories: true,
   ebooks: { orderBy: { createdAt: "asc" } },
 } as const;
+
+/** A page count, when one is given: a whole number of pages. */
+function pageCountOf(value: number | null | undefined): number | null {
+  if (value == null) return null;
+  if (!Number.isInteger(value) || value < 1) throw userError("pageCount must be at least 1");
+  return value;
+}
 
 /** Requests waiting, and copies out or overdue: they hold a copy. */
 const HOLDING = ["PENDING_APPROVAL", "BORROWED", "OVERDUE"] as const;
@@ -127,7 +135,7 @@ export const bookResolvers = {
   Mutation: {
     createBook: async (_: unknown, { input }: { input: BookCreateInput }, ctx: Ctx) => {
       requireStaff(ctx, "Only librarians and admins can create books");
-      if (!input.pageCount || input.pageCount < 1) throw userError("pageCount must be at least 1");
+      const pageCount = pageCountOf(input.pageCount);
       const format = input.format ?? "PHYSICAL";
       const quantity = format === "DIGITAL" ? 0 : input.quantity;
       if (format !== "DIGITAL" && (!quantity || quantity < 1)) throw userError("quantity must be at least 1");
@@ -143,7 +151,7 @@ export const bookResolvers = {
           description: input.description ?? null,
           publishedAt: parseDate(input.publishedAt),
           coverImage: cover?.coverImage ?? null,
-          pageCount: input.pageCount,
+          pageCount,
           format,
           quantity,
           available: quantity,
@@ -174,10 +182,8 @@ export const bookResolvers = {
         data.coverImage = cover.coverImage;
         data.coverFile = { disconnect: true };
       }
-      if (input.pageCount != null) {
-        if (input.pageCount < 1) throw userError("pageCount must be at least 1");
-        data.pageCount = input.pageCount;
-      }
+      // Null clears it: the page count is not known.
+      if (input.pageCount !== undefined) data.pageCount = pageCountOf(input.pageCount);
       const format = input.format ?? book.format;
       if (format === "PHYSICAL" && book.format !== "PHYSICAL") {
         if (await ctx.prisma.ebookFile.count({ where: { bookId: id } })) {

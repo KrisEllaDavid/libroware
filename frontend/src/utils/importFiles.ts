@@ -1,4 +1,5 @@
 import { getApiUrl } from "../config/api";
+import type { ImportKind } from "../graphql/imports";
 import { UploadError } from "./ebookUpload";
 
 export { UploadError };
@@ -16,13 +17,13 @@ const importsUrl = (path: string) => getApiUrl().replace(/graphql\/?$/, `imports
 const token = () => localStorage.getItem("token");
 
 /**
- * Sends a list of members to be read. Resolves with the new import's id.
- * XMLHttpRequest for the progress bar, as for e-books.
+ * Sends a list (of members, or of books) to be read. Resolves with the new
+ * import's id. XMLHttpRequest for the progress bar, as for e-books.
  */
-export function uploadMembersList(file: File, onProgress?: (fraction: number) => void): Promise<string> {
+export function uploadList(kind: ImportKind, file: File, onProgress?: (fraction: number) => void): Promise<string> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", importsUrl("members"));
+    xhr.open("POST", importsUrl(kind === "BOOKS" ? "books" : "members"));
     const bearer = token();
     if (bearer) xhr.setRequestHeader("Authorization", `Bearer ${bearer}`);
     xhr.responseType = "json";

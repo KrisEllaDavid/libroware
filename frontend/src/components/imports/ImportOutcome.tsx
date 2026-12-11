@@ -49,6 +49,8 @@ const ImportOutcome: React.FC<{ job: ImportJob; onDeleted: () => void }> = ({ jo
   const { addToast } = useToast();
   const day = useDay(true);
   const lang = fileLanguage(i18n.language);
+  const books = job.kind === "BOOKS";
+  const rollover = !books && !!job.options?.rollover;
 
   const [startImport, { loading: resuming }] = useMutation(START_IMPORT);
   const [confirmingResume, setConfirmingResume] = useState(false);
@@ -109,7 +111,7 @@ const ImportOutcome: React.FC<{ job: ImportJob; onDeleted: () => void }> = ({ jo
               size="sm"
               icon="refresh"
               loading={resuming}
-              onClick={() => (job.options.rollover ? setConfirmingResume(true) : void resume(false).catch(() => {}))}
+              onClick={() => (rollover ? setConfirmingResume(true) : void resume(false).catch(() => {}))}
             >
               {t("imports.failed.resume")}
             </Button>
@@ -124,18 +126,18 @@ const ImportOutcome: React.FC<{ job: ImportJob; onDeleted: () => void }> = ({ jo
       )}
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <StatCard label={t("imports.done.created")} value={job.created} icon="userPlus" tone="brand" />
+        <StatCard label={t("imports.done.created")} value={job.created} icon={books ? "plus" : "userPlus"} tone="brand" />
         <StatCard label={t("imports.done.updated")} value={job.updated} icon="refresh" tone="info" />
         <StatCard label={t("imports.done.skipped")} value={job.skipped} icon="check" tone="neutral" />
         <StatCard label={t("imports.done.failed")} value={job.failed} icon="alert" tone={job.failed ? "danger" : "neutral"} />
       </div>
-      {job.options.rollover && job.status === "DONE" && (
+      {rollover && job.status === "DONE" && (
         <Alert tone="info" title={t("imports.done.deactivated", { count: job.deactivated })}>
           {t("imports.done.deactivatedHint")}
         </Alert>
       )}
 
-      {(job.hasCredentials || job.created > 0) && <FirstPasswords job={job} onDownload={(format) => download("credentials", format)} />}
+      {!books && (job.hasCredentials || job.created > 0) && <FirstPasswords job={job} onDownload={(format) => download("credentials", format)} />}
 
       <Report job={job} onDownload={(format) => download("report", format)} />
 
@@ -257,6 +259,7 @@ const Report: React.FC<{ job: ImportJob; onDownload: (format: "xlsx" | "csv") =>
   const totals: Record<Filter, number> = { ALL: job.processed, CREATED: job.created, UPDATED: job.updated, FAILED: job.failed };
   // A column of reasons only when some row on the page has one.
   const withDetails = !!rows?.some((r) => r.code);
+  const books = job.kind === "BOOKS";
 
   return (
     <Card>
@@ -300,7 +303,7 @@ const Report: React.FC<{ job: ImportJob; onDownload: (format: "xlsx" | "csv") =>
                   <TH hideBelow="sm" className="w-14">
                     {t("imports.check.line")}
                   </TH>
-                  <TH>{t("imports.check.person")}</TH>
+                  <TH>{books ? t("imports.check.book") : t("imports.check.person")}</TH>
                   <TH>{t("imports.report.result")}</TH>
                   {withDetails && <TH hideBelow="md">{t("imports.report.details")}</TH>}
                 </TR>
@@ -316,7 +319,7 @@ const Report: React.FC<{ job: ImportJob; onDownload: (format: "xlsx" | "csv") =>
                       <TD className="max-w-[16rem]">
                         <p className="break-words font-medium text-gray-900 dark:text-white">{row.name || "—"}</p>
                         <p className="truncate text-xs tabular-nums text-gray-500 dark:text-gray-400">
-                          {[row.matricule, row.email].filter(Boolean).join(" · ") || "—"}
+                          {(books ? [row.isbn, row.authors] : [row.matricule, row.email]).filter(Boolean).join(" · ") || "—"}
                         </p>
                         <p className="mt-0.5 font-mono text-[0.6875rem] text-gray-400 sm:hidden">{t("imports.check.lineN", { line: row.line })}</p>
                         {details && <p className="mt-1 text-xs text-red-600 dark:text-red-400 md:hidden">{details}</p>}

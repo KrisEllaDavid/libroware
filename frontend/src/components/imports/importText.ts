@@ -1,9 +1,9 @@
 import type { TFunction } from "i18next";
-import type { ImportOutcome, ImportResult, ImportStatus, MemberField } from "../../graphql/imports";
+import type { ImportField, ImportOutcome, ImportResult, ImportStatus } from "../../graphql/imports";
 import type { TagTone } from "../ui";
 
 /** What a column fills, in the admin's language. */
-export const fieldLabel = (t: TFunction, field: MemberField) => t(`imports.fields.${field}`, { defaultValue: field });
+export const fieldLabel = (t: TFunction, field: ImportField) => t(`imports.fields.${field}`, { defaultValue: field });
 
 /**
  * A row's message in the admin's language. The API sends a stable code, an

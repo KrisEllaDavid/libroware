@@ -11,16 +11,19 @@ import { usePage, useKeepPageInRange } from "../admin/paging";
 import {
   CHOOSE_IMPORT_SHEET,
   EDIT_IMPORT_ROW,
+  FIELDS_OF,
   IMPORT_PREVIEW,
   MAP_IMPORT_COLUMNS,
-  MEMBER_FIELDS,
   PASSWORD_PARTS,
   START_IMPORT,
+  type BookCopiesMode,
+  type BookImportOptions,
+  type BookRowsAre,
+  type ImportField,
   type ImportJob,
   type ImportOutcome,
   type ImportPreview,
   type ImportRow,
-  type MemberField,
   type MemberImportOptions,
   type PasswordMode,
 } from "../../graphql/imports";
@@ -77,11 +80,15 @@ const plainWords = (text: string) =>
 const sameWords = (a: string, b: string) => plainWords(a) === plainWords(b);
 
 /** Options as the API takes them back (no __typename). */
-const asInput = (o: MemberImportOptions): MemberImportOptions => ({
-  category: o.category,
-  passwordMode: o.passwordMode,
-  passwordPattern: o.passwordPattern,
-  rollover: o.rollover,
+const asInput = (o: MemberImportOptions | null): MemberImportOptions => ({
+  category: o?.category ?? "STUDENT",
+  passwordMode: o?.passwordMode ?? "RANDOM",
+  passwordPattern: o?.passwordPattern ?? "",
+  rollover: o?.rollover ?? false,
+});
+const asBookInput = (o: BookImportOptions | null): BookImportOptions => ({
+  rowsAre: o?.rowsAre ?? "TITLES",
+  copies: o?.copies ?? "TOTAL",
 });
 
 /**
@@ -93,10 +100,12 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
 
-  const [mapping, setMapping] = useState<(MemberField | null)[]>(() => job.columns.map((c) => c.field));
+  const books = job.kind === "BOOKS";
+  const [mapping, setMapping] = useState<(ImportField | null)[]>(() => job.columns.map((c) => c.field));
   const [options, setOptions] = useState<MemberImportOptions>(() => asInput(job.options));
+  const [bookOptions, setBookOptions] = useState<BookImportOptions>(() => asBookInput(job.bookOptions));
   // The rule as typed; options.passwordPattern is the last one that was valid.
-  const [pattern, setPattern] = useState(job.options.passwordPattern);
+  const [pattern, setPattern] = useState(job.options?.passwordPattern ?? "");
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const [mapColumns, { loading: saving }] = useMutation(MAP_IMPORT_COLUMNS, {
@@ -104,20 +113,31 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
     awaitRefetchQueries: true,
   });
 
-  const save = async (nextMapping: (MemberField | null)[], nextOptions: MemberImportOptions) => {
+  const save = async (
+    nextMapping: (ImportField | null)[],
+    nextOptions: MemberImportOptions = options,
+    nextBookOptions: BookImportOptions = bookOptions,
+  ) => {
     setSaveError(null);
     try {
-      await mapColumns({ variables: { id: job.id, mapping: nextMapping, options: nextOptions } });
+      await mapColumns({
+        variables: {
+          id: job.id,
+          mapping: nextMapping,
+          options: books ? null : nextOptions,
+          bookOptions: books ? nextBookOptions : null,
+        },
+      });
     } catch (err) {
       setSaveError((err as Error).message);
     }
   };
 
-  const chooseField = (column: number, field: MemberField | null) => {
+  const chooseField = (column: number, field: ImportField | null) => {
     // One column per field: choosing a field another column had takes it from that column.
     const next = mapping.map((current, i) => (i === column ? field : field && current === field ? null : current));
     setMapping(next);
-    void save(next, options);
+    void save(next);
   };
 
   const changeOptions = (change: Partial<MemberImportOptions>) => {
@@ -126,15 +146,21 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
     void save(mapping, next);
   };
 
+  const changeBookOptions = (change: Partial<BookImportOptions>) => {
+    const next = { ...bookOptions, ...change };
+    setBookOptions(next);
+    void save(mapping, options, next);
+  };
+
   // A rule is saved once typing pauses, and only when it can be read.
-  const problem = options.passwordMode === "PATTERN" ? patternProblem(pattern) : null;
+  const problem = !books && options.passwordMode === "PATTERN" ? patternProblem(pattern) : null;
   const firstRender = useRef(true);
   useEffect(() => {
     if (firstRender.current) {
       firstRender.current = false;
       return;
     }
-    if (options.passwordMode !== "PATTERN" || patternProblem(pattern) || pattern.trim() === options.passwordPattern) return;
+    if (books || options.passwordMode !== "PATTERN" || patternProblem(pattern) || pattern.trim() === options.passwordPattern) return;
     const timer = setTimeout(() => changeOptions({ passwordPattern: pattern.trim() }), 450);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -166,11 +192,13 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
     }
   };
 
-  const has = (field: MemberField) => mapping.includes(field);
-  const missingName = !has("FULL_NAME") && !has("LAST_NAME");
-  const missingSignIn = !has("MATRICULE") && !has("EMAIL");
+  const has = (field: ImportField) => mapping.includes(field);
+  const rollover = !books && options.rollover;
+  // What a list cannot do without (blocks the start), and what it should have (a warning).
+  const missing = books ? (!has("ISBN") ? "missingIsbn" : null) : !has("FULL_NAME") && !has("LAST_NAME") ? "missingName" : null;
+  const lacking = books ? (!has("TITLE") ? "missingTitle" : null) : !has("MATRICULE") && !has("EMAIL") ? "missingSignIn" : null;
   const toDo = preview ? preview.create + preview.update : 0;
-  const canStart = !!preview && !saving && !problem && !missingName && (toDo > 0 || options.rollover);
+  const canStart = !!preview && !saving && !problem && !missing && (toDo > 0 || rollover);
 
   return (
     <div className="space-y-6">
@@ -179,10 +207,8 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
       {/* ── Columns ── */}
       <Card>
         <CardHeader title={t("imports.columns.title")} description={t("imports.columns.hint")} />
-        <div className="space-y-4 px-5 pb-5 sm:px-6 sm:pb-6">
-          {(missingName || missingSignIn) && (
-            <Alert tone="warning">{missingName ? t("imports.columns.missingName") : t("imports.columns.missingSignIn")}</Alert>
-          )}
+        <div className="space-y-4 px-5 py-5 sm:px-6 sm:py-6">
+          {(missing || lacking) && <Alert tone="warning">{t(`imports.columns.${missing ?? lacking}`)}</Alert>}
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {job.columns.map((column) => {
               const field = mapping[column.index] ?? null;
@@ -212,11 +238,11 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
                   <Select
                     aria-label={t("imports.columns.fieldFor", { column: column.heading || column.letter })}
                     value={field ?? ""}
-                    onChange={(e) => chooseField(column.index, (e.target.value || null) as MemberField | null)}
+                    onChange={(e) => chooseField(column.index, (e.target.value || null) as ImportField | null)}
                     wrapperClassName="mt-3"
                   >
                     <option value="">{t("imports.columns.leaveOut")}</option>
-                    {MEMBER_FIELDS.map((f) => (
+                    {FIELDS_OF[job.kind].map((f) => (
                       <option key={f} value={f}>
                         {fieldLabel(t, f)}
                       </option>
@@ -230,14 +256,18 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
       </Card>
 
       {/* ── Options ── */}
-      <OptionsCard
-        options={options}
-        pattern={pattern}
-        problem={problem}
-        preview={preview}
-        onPattern={setPattern}
-        onChange={changeOptions}
-      />
+      {books ? (
+        <BookOptionsCard options={bookOptions} onChange={changeBookOptions} />
+      ) : (
+        <OptionsCard
+          options={options}
+          pattern={pattern}
+          problem={problem}
+          preview={preview}
+          onPattern={setPattern}
+          onChange={changeOptions}
+        />
+      )}
 
       {saveError && (
         <Alert tone="danger" title={t("imports.saveFailed")}>
@@ -289,11 +319,11 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
                 <p className="font-medium text-gray-900 dark:text-white">
                   {t("imports.start.summary", { create: preview.create, update: preview.update })}
                 </p>
-                {(preview.error > 0 || options.rollover) && (
+                {(preview.error > 0 || rollover) && (
                   <p className="text-xs text-gray-500 dark:text-gray-400">
                     {[
                       preview.error > 0 && t("imports.start.errorsLeft", { count: preview.error }),
-                      options.rollover && t("imports.start.rollover", { count: preview.rolloverCount }),
+                      rollover && t("imports.start.rollover", { count: preview.rolloverCount }),
                     ]
                       .filter(Boolean)
                       .join(" · ")}
@@ -309,7 +339,7 @@ const ImportDraft: React.FC<{ job: ImportJob }> = ({ job }) => {
             icon="upload"
             loading={starting}
             disabled={!canStart}
-            onClick={() => (options.rollover ? setConfirmingRollover(true) : void start(false).catch(() => {}))}
+            onClick={() => (rollover ? setConfirmingRollover(true) : void start(false).catch(() => {}))}
             className="w-full sm:w-auto"
           >
             {t("imports.start.button")}
@@ -457,7 +487,7 @@ const OptionsCard: React.FC<{
   return (
     <Card>
       <CardHeader title={t("imports.options.title")} />
-      <div className="space-y-6 px-5 pb-5 sm:px-6 sm:pb-6">
+      <div className="space-y-6 px-5 py-5 sm:px-6 sm:py-6">
         <Select
           label={t("imports.options.category")}
           hint={t("imports.options.categoryHint")}
@@ -566,6 +596,50 @@ const OptionsCard: React.FC<{
   );
 };
 
+/** A books import's options: what a row is, and what its copies mean. */
+const BookOptionsCard: React.FC<{
+  options: BookImportOptions;
+  onChange: (change: Partial<BookImportOptions>) => void;
+}> = ({ options, onChange }) => {
+  const { t } = useTranslation();
+  return (
+    <Card>
+      <CardHeader title={t("imports.options.title")} />
+      <div className="space-y-6 px-5 py-5 sm:px-6 sm:py-6">
+        <div className="space-y-3">
+          <div>
+            <p className="text-sm font-medium text-gray-800 dark:text-gray-200">{t("imports.bookOptions.rowsAre")}</p>
+            <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{t(`imports.bookOptions.rowsAreHint.${options.rowsAre}`)}</p>
+          </div>
+          <Segmented<BookRowsAre>
+            value={options.rowsAre}
+            onChange={(rowsAre) => onChange({ rowsAre })}
+            options={[
+              { value: "TITLES", label: t("imports.bookOptions.TITLES") },
+              { value: "COPIES", label: t("imports.bookOptions.COPIES") },
+            ]}
+          />
+        </div>
+        <div className="space-y-3 border-t border-gray-100 pt-5 dark:border-gray-800">
+          <div>
+            <p className="text-sm font-medium text-gray-800 dark:text-gray-200">{t("imports.bookOptions.copies")}</p>
+            <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{t(`imports.bookOptions.copiesHint.${options.copies}`)}</p>
+          </div>
+          <Segmented<BookCopiesMode>
+            value={options.copies}
+            onChange={(copies) => onChange({ copies })}
+            options={[
+              { value: "TOTAL", label: t("imports.bookOptions.TOTAL") },
+              { value: "ADD", label: t("imports.bookOptions.ADD") },
+            ]}
+          />
+          <p className="text-xs text-gray-500 dark:text-gray-400">{t("imports.bookOptions.neverRemoved")}</p>
+        </div>
+      </div>
+    </Card>
+  );
+};
+
 // ── Rows ─────────────────────────────────────────────────────────────────────
 
 const SEVERITY_ICON = { ERROR: "alert", WARNING: "warning", INFO: "info" } as const;
@@ -608,10 +682,17 @@ const PreviewRows: React.FC<{ job: ImportJob; rows: ImportRow[] }> = ({ job, row
     }
   };
 
+  const books = job.kind === "BOOKS";
   const outcomeLabel = (row: ImportRow) => {
     if (row.outcome === "UPDATE" && row.changes.length === 0) return t("imports.outcome.REACTIVATE");
+    if (row.outcome === "UNCHANGED" && row.messages.some((m) => m.code === "COPY_OF_LINE")) return t("imports.outcome.COPY");
     return t(`imports.outcome.${row.outcome}`);
   };
+  /** Who or what the row is, and the line under it. */
+  const who = (row: ImportRow): [string, string] =>
+    row.book
+      ? [row.book.title, [row.book.isbn, row.book.authors.join(", ")].filter(Boolean).join(" · ")]
+      : [`${row.lastName ?? ""} ${row.firstName ?? ""}`.trim(), [row.matricule, row.email].filter(Boolean).join(" · ")];
 
   return (
     <>
@@ -622,7 +703,7 @@ const PreviewRows: React.FC<{ job: ImportJob; rows: ImportRow[] }> = ({ job, row
               <TH hideBelow="sm" className="w-14">
                 {t("imports.check.line")}
               </TH>
-              <TH>{t("imports.check.person")}</TH>
+              <TH>{books ? t("imports.check.book") : t("imports.check.person")}</TH>
               <TH>{t("imports.check.outcome")}</TH>
               <TH hideBelow="md">{t("imports.check.notes")}</TH>
               <TH align="right">
@@ -632,7 +713,7 @@ const PreviewRows: React.FC<{ job: ImportJob; rows: ImportRow[] }> = ({ job, row
           </THead>
           <TBody>
             {rows.map((row) => {
-              const name = `${row.lastName} ${row.firstName}`.trim();
+              const [name, under] = who(row);
               return (
                 <TR key={row.index} className={cn(row.outcome === "EXCLUDED" && "opacity-60")}>
                   <TD hideBelow="sm" className="font-mono text-xs tabular-nums text-gray-400">
@@ -640,9 +721,7 @@ const PreviewRows: React.FC<{ job: ImportJob; rows: ImportRow[] }> = ({ job, row
                   </TD>
                   <TD className="max-w-[16rem]">
                     <p className="break-words font-medium text-gray-900 dark:text-white">{name || "—"}</p>
-                    <p className="truncate text-xs tabular-nums text-gray-500 dark:text-gray-400">
-                      {[row.matricule, row.email].filter(Boolean).join(" · ") || "—"}
-                    </p>
+                    <p className="truncate text-xs tabular-nums text-gray-500 dark:text-gray-400">{under || "—"}</p>
                     <p className="mt-0.5 font-mono text-[0.6875rem] text-gray-400 sm:hidden">{t("imports.check.lineN", { line: row.line })}</p>
                     {row.messages.length > 0 && (
                       <div className="mt-1.5 md:hidden">
@@ -657,6 +736,11 @@ const PreviewRows: React.FC<{ job: ImportJob; rows: ImportRow[] }> = ({ job, row
                     {row.changes.length > 0 && (
                       <p className="mt-1 max-w-[12rem] text-xs text-gray-500 dark:text-gray-400">
                         {row.changes.map((f) => fieldLabel(t, f)).join(", ")}
+                      </p>
+                    )}
+                    {row.book && row.book.copies != null && (row.outcome === "CREATE" || row.changes.includes("COPIES")) && (
+                      <p className="mt-1 text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                        {t("imports.check.copies", { count: row.book.copies })}
                       </p>
                     )}
                   </TD>

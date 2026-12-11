@@ -10,7 +10,7 @@ interface Book {
   description: string | null;
   publishedAt: string;
   coverImage: string | null;
-  pageCount: number;
+  pageCount: number | null;
   quantity: number;
   available: number;
   authors: { id: string; name: string }[];
@@ -160,7 +160,7 @@ const Books: React.FC = () => {
                       Pages
                     </span>
                     <span className="text-gray-700 dark:text-gray-300">
-                      {book.pageCount}
+                      {book.pageCount ?? "—"}
                     </span>
                   </div>
 

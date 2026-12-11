@@ -159,6 +159,8 @@ const created = {
   imports: [],
   rollover: null,
   importColumns: null,
+  authorsBefore: null,
+  categoriesBefore: null,
 };
 
 /** A small PDF with `pages` pages; `locked` marks it encrypted, as a publisher's would be. */
@@ -1875,6 +1877,237 @@ async function main() {
       (await prisma.user.count({ where: { id: { in: added.map((u) => u.id) } } })) === 3,
     JSON.stringify({ forgot, forgotten, deleted, deletedJob }),
   );
+
+  // ── Import centre: the book catalogue, matched on ISBN ───────────────────
+  {
+    // ISBNs made for this run (an ISBN-10 and the same book's ISBN-13 are one
+    // book); the authors and categories the list adds are removed at cleanup.
+    created.authorsBefore = new Set((await prisma.author.findMany({ select: { id: true } })).map((a) => a.id));
+    created.categoriesBefore = new Set((await prisma.category.findMany({ select: { id: true } })).map((c) => c.id));
+    const isbn10 = (nine) => {
+      const digit = (11 - ([...nine].reduce((s, c, i) => s + (10 - i) * Number(c), 0) % 11)) % 11;
+      return nine + (digit === 10 ? "X" : String(digit));
+    };
+    const isbn13 = (twelve) => twelve + String((10 - ([...twelve].reduce((s, c, i) => s + Number(c) * (i % 2 ? 3 : 1), 0) % 10)) % 10);
+    const body = (n) => `${n}${String(stamp).slice(-8)}`;
+    const uploadBooks = async (bytes, name, token = admin.token) => {
+      const form = new FormData();
+      form.append("file", new Blob([bytes]), name);
+      const res = await fetch(`${IMPORTS}/books`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+      const r = await res.json().catch(() => ({}));
+      if (r.id) created.imports.push(r.id);
+      return { status: res.status, ...r };
+    };
+    const BOOK_JOB = `id kind status headerRow rowCount processed created updated skipped failed options { category }
+      bookOptions { rowsAre copies } columns { field }`;
+    const getBookImport = (id) => gql(`query J($id: ID!) { importJob(id: $id) { ${BOOK_JOB} } }`, { id }, admin.token);
+    const previewBooks = async (id) =>
+      (
+        await gql(
+          `query P($id: ID!) { importPreview(id: $id) { create update unchanged error excluded
+            rows { index line outcome changes book { title isbn authors categories copies bookId } messages { severity code value } } } }`,
+          { id },
+          admin.token,
+        )
+      ).data?.importPreview;
+    const mapBooks = (id, mapping, bookOptions) =>
+      gql(
+        `mutation M($id: ID!, $m: [String]!, $b: BookImportOptionsInput) { mapImportColumns(id: $id, mapping: $m, bookOptions: $b) { id } }`,
+        { id, m: mapping, b: bookOptions },
+        admin.token,
+      );
+    const bookList = (rows) => {
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([["BIBLIOTHÈQUE DU LYCÉE"], ["Inventaire 2026"], [], ...rows]), "Inventaire");
+      return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+    };
+    const bookByIsbn = async (isbn) =>
+      prisma.book.findUnique({ where: { isbn }, include: { authors: { orderBy: { name: "asc" } }, categories: { orderBy: { name: "asc" } } } });
+
+    // In the catalogue already: one stored as an ISBN-10 with 2 copies (and no
+    // page count, which a book may now lack); one with 3 copies, 2 of them out;
+    // one in the recycle bin.
+    const shelved10 = isbn10(body(1));
+    const makeShelved = async (title, isbn, quantity) => {
+      const r = await gql(
+        `mutation B($i: BookCreateInput!) { createBook(input: $i) { id pageCount } }`,
+        { i: { title, isbn, publishedAt: "2001-01-01", quantity } },
+        admin.token,
+      );
+      if (!r.data) throw new Error(`createBook failed: ${message(r)}`);
+      created.books.push(r.data.createBook.id);
+      return r.data.createBook;
+    };
+    const shelved = await makeShelved(`Smoke Shelved ${stamp}`, shelved10, 2);
+    const lentIsbn = isbn13(`978${body(2)}`);
+    const lent = await makeShelved(`Smoke Lent ${stamp}`, lentIsbn, 3);
+    await prisma.book.update({ where: { id: lent.id }, data: { available: 1 } });
+    const binnedIsbn = isbn13(`978${body(3)}`);
+    const binned = await makeShelved(`Smoke Binned ${stamp}`, binnedIsbn, 1);
+    await gql(`mutation D($id: ID!) { deleteBook(id: $id) { id } }`, { id: binned.id }, admin.token);
+    const pagesCleared = await gql(
+      `mutation U($id: ID!, $i: BookUpdateInput!) { updateBook(id: $id, input: $i) { pageCount } }`,
+      { id: lent.id, i: { pageCount: 12 } },
+      admin.token,
+    );
+    const pagesBack = await gql(
+      `mutation U($id: ID!, $i: BookUpdateInput!) { updateBook(id: $id, input: $i) { pageCount } }`,
+      { id: lent.id, i: { pageCount: null } },
+      admin.token,
+    );
+    check(
+      "a book's page count can be left out, set, and cleared",
+      shelved.pageCount === null && pagesCleared.data?.updateBook.pageCount === 12 && pagesBack.data?.updateBook.pageCount === null,
+      JSON.stringify({ shelved, pagesCleared, pagesBack }),
+    );
+
+    const newIsbn = isbn13(`978${body(4)}`);
+    const hyphened = `${newIsbn.slice(0, 3)}-${newIsbn.slice(3, 4)}-${newIsbn.slice(4, 7)}-${newIsbn.slice(7, 12)}-${newIsbn[12]}`;
+    const zeroLed = isbn10(`0${body(5).slice(1)}`);
+    const noYearIsbn = isbn13(`979${body(6)}`);
+    const offIsbn = (() => {
+      const right = isbn13(`978${body(7)}`);
+      return right.slice(0, 12) + String((Number(right[12]) + 1) % 10);
+    })();
+    const shelved13 = isbn13(`978${body(1)}`);
+    const bookRows = [
+      ["N°", "ISBN", "Titre", "Auteur(s)", "Éditeur", "Année d'édition", "Pages", "Nbre d'exemplaires", "Rayon"],
+      [1, hyphened, `Le monde s'effondre ${stamp}`, "ACHEBE Chinua", "Présence Africaine", "1958", "209 p.", "3", `Roman${stamp}; Littérature africaine ${stamp}`],
+      [2, shelved13, `smoke shelved ${stamp}`, "Bâ, Mariama", "", "2001", "150", "4", `roman${stamp}`],
+      [3, Number(zeroLed), `Smoke Zero ${stamp}`, "Mariama Bâ et Aminata Sow Fall", "", "©1999", "", "", ""],
+      [4, newIsbn, `Le monde s'effondre ${stamp}`, "", "", "1958", "", "1", ""],
+      [5, "", "No ISBN", "", "", "2000", "", "1", ""],
+      [6, "12345", "Bad ISBN", "", "", "2000", "", "1", ""],
+      [7, noYearIsbn, "No year", "Collectif", "", "", "", "2", ""],
+      [8, offIsbn, `Smoke Off ${stamp}`, "", "", "2010-05-03", "xii, 300 p.", "2 ex.", ""],
+      [9, lentIsbn, "", "", "", "", "", "1", ""],
+      [10, binnedIsbn, "", "", "", "", "", "5", ""],
+    ];
+    const bookBytes = bookList(bookRows);
+
+    const libBooks = await uploadBooks(bookBytes, "inventaire.xlsx", lib.token);
+    const booksUp = await uploadBooks(bookBytes, "inventaire.xlsx");
+    const booksJob = (await getBookImport(booksUp.id)).data?.importJob;
+    check(
+      "a book list is read below its title rows, its columns matched to book fields",
+      libBooks.status === 403 &&
+        booksUp.status === 201 &&
+        booksJob?.kind === "BOOKS" &&
+        booksJob.headerRow === 2 &&
+        booksJob.rowCount === 10 &&
+        booksJob.options === null &&
+        booksJob.bookOptions?.rowsAre === "TITLES" &&
+        booksJob.bookOptions.copies === "TOTAL" &&
+        JSON.stringify(booksJob.columns.map((c) => c.field)) ===
+          JSON.stringify([null, "ISBN", "TITLE", "AUTHORS", null, "PUBLISHED", "PAGES", "COPIES", "CATEGORIES"]),
+      JSON.stringify({ libBooks, booksUp, booksJob }),
+    );
+
+    const plan = await previewBooks(booksUp.id);
+    const at = (line) => plan?.rows.find((r) => r.line === line + 4);
+    const says = (r, severity, c, value) => !!r?.messages.some((m) => m.severity === severity && m.code === c && (value === undefined || m.value === value));
+    check(
+      "the check matches books on ISBN however it is written, and says what each row will do",
+      plan?.create === 3 &&
+        plan.update === 1 &&
+        plan.error === 6 &&
+        at(1)?.outcome === "CREATE" && at(1).book.isbn === newIsbn && at(1).book.copies === 3 &&
+        JSON.stringify(at(1).book.authors) === JSON.stringify(["Chinua Achebe"]) &&
+        at(2)?.outcome === "UPDATE" && at(2).book.bookId === shelved.id &&
+        JSON.stringify(at(2).changes) === JSON.stringify(["PAGES", "AUTHORS", "CATEGORIES", "COPIES"]) &&
+        at(3)?.outcome === "CREATE" && at(3).book.isbn === zeroLed && says(at(3), "INFO", "ISBN_PADDED", zeroLed) &&
+        JSON.stringify(at(3).book.authors) === JSON.stringify(["Mariama Bâ", "Aminata Sow Fall"]) &&
+        says(at(4), "ERROR", "DUPLICATE_IN_LIST", "5") &&
+        says(at(5), "ERROR", "ISBN_MISSING") &&
+        says(at(6), "ERROR", "ISBN_INVALID", "12345") &&
+        says(at(7), "ERROR", "PUBLISHED_MISSING") &&
+        at(8)?.outcome === "CREATE" && says(at(8), "WARNING", "ISBN_CHECK") &&
+        says(at(9), "ERROR", "COPIES_ON_LOAN", "2") &&
+        says(at(10), "ERROR", "BOOK_IN_RECYCLE_BIN", `Smoke Binned ${stamp}`),
+      JSON.stringify(plan),
+    );
+
+    const mapping = booksJob.columns.map((c) => c.field);
+    await mapBooks(booksUp.id, mapping, { rowsAre: "COPIES", copies: "TOTAL" });
+    const asCopies = await previewBooks(booksUp.id);
+    const copyRow = (line) => asCopies?.rows.find((r) => r.line === line + 4);
+    check(
+      "as an inventory register, rows with the same ISBN are counted as copies",
+      copyRow(1)?.outcome === "CREATE" && copyRow(1).book.copies === 2 && says(copyRow(1), "INFO", "COPIES_COUNTED", "2") &&
+        copyRow(4)?.outcome === "UNCHANGED" && says(copyRow(4), "INFO", "COPY_OF_LINE", "5") &&
+        copyRow(2)?.book.copies === 1,
+      JSON.stringify(asCopies),
+    );
+    await mapBooks(booksUp.id, mapping, { rowsAre: "TITLES", copies: "TOTAL" });
+    await editRow(booksUp.id, 3, { excluded: true });
+
+    const bookStart = await gql(`mutation S($id: ID!) { startImport(id: $id) { status } }`, { id: booksUp.id }, admin.token);
+    let booksDone = null;
+    for (let i = 0; i < 150; i++) {
+      booksDone = (await getBookImport(booksUp.id)).data?.importJob;
+      if (booksDone?.status !== "RUNNING") break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    const bookReport = (
+      await gql(`query R($id: ID!) { importReport(id: $id, take: 50) { line result bookId isbn authors code } }`, { id: booksUp.id }, admin.token)
+    ).data?.importReport;
+    created.books.push(...(bookReport ?? []).filter((r) => r.result === "CREATED").map((r) => r.bookId));
+    const fresh = await bookByIsbn(newIsbn);
+    const zero = await bookByIsbn(zeroLed);
+    const updated = await prisma.book.findUnique({ where: { id: shelved.id }, include: { authors: true, categories: true } });
+    const shelfCategory = await prisma.category.findMany({ where: { name: { contains: `oman${stamp}`, mode: "insensitive" } } });
+    check(
+      "the run adds and updates books, with their authors and categories, each added to the catalogue once",
+      bookStart.data?.startImport.status === "RUNNING" &&
+        booksDone?.status === "DONE" &&
+        booksDone.created === 3 && booksDone.updated === 1 && booksDone.failed === 5 && booksDone.skipped === 1 &&
+        fresh?.quantity === 3 && fresh.available === 3 && fresh.pageCount === 209 && fresh.format === "PHYSICAL" &&
+        fresh.publishedAt.getUTCFullYear() === 1958 &&
+        fresh.authors.map((a) => a.name).join() === "Chinua Achebe" &&
+        fresh.categories.length === 2 &&
+        zero?.authors.length === 2 && zero.pageCount === null &&
+        updated?.quantity === 4 && updated.available === 4 && updated.pageCount === 150 && updated.title === `Smoke Shelved ${stamp}` &&
+        updated.authors.map((a) => a.name).join() === "Mariama Bâ" &&
+        shelfCategory.length === 1 && updated.categories[0]?.id === shelfCategory[0].id &&
+        zero.authors.find((a) => a.name === "Mariama Bâ")?.id === updated.authors[0]?.id,
+      JSON.stringify({ bookStart, booksDone, bookReport, fresh, zero, updated, shelfCategory }),
+    );
+
+    const bookCsv = await (await fetchImportFile(`${booksUp.id}/report?format=csv&lang=fr`)).text();
+    const again = await uploadBooks(bookBytes, "inventaire.xlsx");
+    const againPlan = await previewBooks(again.id);
+    check(
+      "the report names books by title and ISBN, and the same list again finds nothing to add",
+      bookCsv.includes("Ligne;Titre;ISBN;Auteurs;Résultat;Détails") &&
+        bookCsv.includes("Pas d'ISBN : les livres sont reconnus par leur ISBN.") &&
+        bookCsv.includes(`${newIsbn};Chinua Achebe;Ajouté`) &&
+        againPlan?.create === 0 && againPlan.update === 0 &&
+        againPlan.rows.find((r) => r.line === 5)?.book.bookId === fresh?.id,
+      JSON.stringify({ bookCsv, againPlan }),
+    );
+
+    // Copies just received: added to those the library has.
+    const arrivals = await uploadBooks(
+      bookList([["ISBN", "Titre", "Exemplaires"], [newIsbn, "", "2"], [shelved10, "", "1"]]),
+      "arrivages.xlsx",
+    );
+    await mapBooks(arrivals.id, ["ISBN", "TITLE", "COPIES"], { rowsAre: "TITLES", copies: "ADD" });
+    const arrivalsPlan = await previewBooks(arrivals.id);
+    await gql(`mutation S($id: ID!) { startImport(id: $id) { status } }`, { id: arrivals.id }, admin.token);
+    for (let i = 0; i < 150; i++) {
+      if ((await getBookImport(arrivals.id)).data?.importJob?.status !== "RUNNING") break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    const freshAfter = await prisma.book.findUnique({ where: { isbn: newIsbn } });
+    const shelvedAfter = await prisma.book.findUnique({ where: { id: shelved.id } });
+    check(
+      "copies just received are added to those the library holds",
+      arrivalsPlan?.update === 2 &&
+        freshAfter?.quantity === 5 && freshAfter.available === 5 &&
+        shelvedAfter?.quantity === 5 && shelvedAfter.available === 5,
+      JSON.stringify({ arrivalsPlan, freshAfter, shelvedAfter }),
+    );
+  }
 }
 
 async function cleanup() {
@@ -1904,6 +2137,13 @@ async function cleanup() {
   }
   await prisma.book.deleteMany({ where: { id: { in: created.books } } });
   await prisma.user.deleteMany({ where: { id: { in: created.users } } });
+  // The authors and categories the book import added, now without books.
+  if (created.authorsBefore) {
+    await prisma.author.deleteMany({ where: { id: { notIn: [...created.authorsBefore] }, books: { none: {} } } });
+  }
+  if (created.categoriesBefore) {
+    await prisma.category.deleteMany({ where: { id: { notIn: [...created.categoriesBefore] }, books: { none: {} } } });
+  }
 }
 
 try {

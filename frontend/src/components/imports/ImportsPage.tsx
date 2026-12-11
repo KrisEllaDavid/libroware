@@ -2,8 +2,8 @@ import React, { useRef, useState } from "react";
 import { useQuery } from "@apollo/client";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
-import { IMPORT_JOBS, type ImportSummary } from "../../graphql/imports";
-import { LIST_TYPES, MAX_LIST_BYTES, uploadMembersList } from "../../utils/importFiles";
+import { IMPORT_JOBS, type ImportKind, type ImportSummary } from "../../graphql/imports";
+import { LIST_TYPES, MAX_LIST_BYTES, uploadList } from "../../utils/importFiles";
 import { useDay } from "../admin/paging";
 import {
   Alert,
@@ -14,6 +14,7 @@ import {
   ErrorState,
   Icon,
   PageHeader,
+  Segmented,
   StackedMeta,
   Table,
   TableSkeleton,
@@ -30,7 +31,8 @@ import ImportScreen from "./ImportScreen";
 import { STATUS_TONE } from "./importText";
 
 /*
- * The import centre: lists of members brought in from a spreadsheet. An
+ * The import centre: lists of members, and the book catalogue, brought in
+ * from a spreadsheet. An
  * import opens from its id in the address (?tab=imports&import=...), so a
  * reload or Back lands where the admin was.
  */
@@ -60,9 +62,20 @@ const ImportHome: React.FC<{ onOpen: (id: string) => void }> = ({ onOpen }) => {
 
 // ── Upload ───────────────────────────────────────────────────────────────────
 
+/** What the admin last imported, to offer it first next time. */
+const KIND_KEY = "libroware_import_kind";
+const lastKind = (): ImportKind => {
+  try {
+    return localStorage.getItem(KIND_KEY) === "BOOKS" ? "BOOKS" : "MEMBERS";
+  } catch {
+    return "MEMBERS";
+  }
+};
+
 const UploadCard: React.FC<{ onUploaded: (id: string) => void }> = ({ onUploaded }) => {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
+  const [kind, setKind] = useState<ImportKind>(lastKind);
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState<{ name: string; progress: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,7 +90,12 @@ const UploadCard: React.FC<{ onUploaded: (id: string) => void }> = ({ onUploaded
     }
     setSending({ name: file.name, progress: 0 });
     try {
-      const id = await uploadMembersList(file, (progress) => setSending({ name: file.name, progress }));
+      const id = await uploadList(kind, file, (progress) => setSending({ name: file.name, progress }));
+      try {
+        localStorage.setItem(KIND_KEY, kind);
+      } catch {
+        // Private browsing: nothing to remember it in.
+      }
       onUploaded(id);
     } catch (err) {
       setError((err as Error).message);
@@ -88,7 +106,19 @@ const UploadCard: React.FC<{ onUploaded: (id: string) => void }> = ({ onUploaded
   return (
     <Card>
       <CardHeader title={t("imports.upload.title")} description={t("imports.upload.hint")} />
-      <div className="space-y-4 px-5 pb-5 sm:px-6 sm:pb-6">
+      <div className="space-y-4 px-5 py-5 sm:px-6 sm:py-6">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+          <span className="text-sm font-medium text-gray-700 dark:text-gray-300">{t("imports.upload.kind")}</span>
+          <Segmented<ImportKind>
+            value={kind}
+            onChange={(next) => !sending && setKind(next)}
+            options={[
+              { value: "MEMBERS", label: t("imports.kind.MEMBERS") },
+              { value: "BOOKS", label: t("imports.kind.BOOKS") },
+            ]}
+            className="self-start"
+          />
+        </div>
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -127,7 +157,9 @@ const UploadCard: React.FC<{ onUploaded: (id: string) => void }> = ({ onUploaded
               <Button variant="primary" icon="file" onClick={() => inputRef.current?.click()}>
                 {t("imports.upload.choose")}
               </Button>
-              <p className="max-w-md text-xs text-gray-500 dark:text-gray-400">{t("imports.upload.needs")}</p>
+              <p className="max-w-md text-xs text-gray-500 dark:text-gray-400">
+                {t(kind === "BOOKS" ? "imports.upload.needsBooks" : "imports.upload.needs")}
+              </p>
             </>
           )}
           <input
@@ -193,16 +225,22 @@ const PastImports: React.FC<{ onOpen: (id: string) => void }> = ({ onOpen }) => 
             {jobs.map((job) => (
               <TR key={job.id} className="cursor-pointer" onClick={() => onOpen(job.id)}>
                 <TD className="max-w-[18rem]">
-                  <button
-                    type="button"
-                    className="block max-w-full truncate text-left font-medium text-gray-900 hover:underline focus-visible:underline dark:text-white"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpen(job.id);
-                    }}
-                  >
-                    {job.fileName}
-                  </button>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span title={t(`imports.kind.${job.kind}`)} className="shrink-0 text-gray-400 dark:text-gray-500">
+                      <Icon name={job.kind === "BOOKS" ? "books" : "users"} size={15} />
+                      <span className="sr-only">{t(`imports.kind.${job.kind}`)}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="block min-w-0 max-w-full truncate text-left font-medium text-gray-900 hover:underline focus-visible:underline dark:text-white"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpen(job.id);
+                      }}
+                    >
+                      {job.fileName}
+                    </button>
+                  </div>
                   <StackedMeta showBelow="md">{summary(job)}</StackedMeta>
                   <StackedMeta showBelow="lg">{day(job.createdAt)}</StackedMeta>
                 </TD>
